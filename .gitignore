@@ -1,0 +1,42 @@
+# Рабочие данные, настройки PostgreSQL и резервные копии
+/TattoStudio/data/
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+*.dump
+*.backup
+*.bak
+*.sqlite*
+*.db
+*.log
+
+# Python, виртуальные окружения и IDE
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.idea/
+.vscode/
+build/
+dist/
+*.egg-info/
+
+# Временные файлы Word, архивы и отдельные схемы
+~$*
+*.tmp
+*.asd
+*.wbk
+*.rar
+*.zip
+*.7z
+*.drawio
+*.drawio.*
+Thumbs.db
+.DS_Store

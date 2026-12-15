@@ -1,0 +1,29 @@
+СТРУКТУРА КОДА TATTOOSTUDIO
+
+Экранные модули находятся непосредственно в views/, без отдельной подпапки для каждого экрана.
+
+Основные окна и страницы:
+main_window.py, admin_window.py, clients_page.py, client_card.py,
+appointments_page.py, projects_page.py, project_card.py, statistics_page.py,
+settings_page.py, login_window.py.
+
+Крупные вспомогательные части рядом с ними:
+main_dashboard.py — главная панель мастера.
+admin_dialogs.py, admin_pages.py, admin_users.py — формы, дополнительные страницы и операции администратора.
+client_dialogs.py — форма клиента и локальные подписи.
+appointment_dialogs.py, appointment_helpers.py, appointment_actions.py — формы, календарь/оформление и действия записей.
+project_editor.py, project_record_dialogs.py — формы проекта, связанных записей и просмотра изображений.
+project_helpers.py, project_data.py — оформление/форматирование и загрузка данных карточки проекта.
+statistics_charts.py, statistics_appearance.py — диаграммы и оформление статистики.
+
+Общие диалоги находятся в widgets/:
+dialogs.py, base_dialog.py, file_dialog.py, confirmation_dialogs.py.
+
+Общие функции оформления: services/ui_service.py и services/ui_styles.py.
+Переводы общего интерфейса: resources/locales/ru.json и en.json.
+
+Папки с реализацией каждого отдельного экрана и промежуточные файлы переэкспорта убраны.
+Модулей и папок меньше; большие логические блоки объединены, поэтому некоторые экранные файлы длиннее.
+В странице клиентов восстановлены необходимые импорты Qt, включая QTableWidgetItem.
+Схема базы и пользовательские данные при этой переработке не менялись.
+Приложение и тесты не запускались по ранее указанному предпочтению пользователя.

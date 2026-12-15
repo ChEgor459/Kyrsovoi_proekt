@@ -1,0 +1,4 @@
+SQLAlchemy>=2.0,<2.2
+PySide6>=6.8,<6.13
+psycopg2-binary>=2.9,<3
+bcrypt>=4,<6
