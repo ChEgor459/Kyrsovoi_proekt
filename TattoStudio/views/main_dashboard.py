@@ -1,6 +1,7 @@
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
 from PySide6.QtCore import Qt, QItemSelectionModel
 from services.dashboard_service import get_dashboard_data
+from .project_helpers import format_money
 from widgets.dialogs import ErrorDialog
 
 
@@ -50,14 +51,7 @@ class DashboardMixin:
 
 
     def format_money(self, value):
-        value = float(value or 0)
-        formatted = f"{value:,.2f}".replace(",", " ")
-
-        if self.language == "en":
-            return f"{formatted} RUB"
-
-        return f"{formatted} ₽"
-
+        return format_money(value, self.language)
 
     def create_dashboard_page(self):
         page = QWidget()
@@ -175,7 +169,7 @@ class DashboardMixin:
         )
 
         table.setAlternatingRowColors(True)
-        table.setShowGrid(True)
+        table.setShowGrid(False)
 
         return table
 

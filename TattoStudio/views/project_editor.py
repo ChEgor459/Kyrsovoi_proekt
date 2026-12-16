@@ -1,12 +1,9 @@
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QFrame, QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox
+from services.ui_styles import get_dropdown_stylesheet
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QFrame, QLineEdit, QTextEdit, QDoubleSpinBox
+from widgets.dropdown import DropdownComboBox
 from PySide6.QtCore import Qt
-from sqlalchemy.orm import Session
-from database.connection import engine
-from models.project import Project
-from services.project_service import get_clients_for_project
 from services.ui_service import get_theme, get_font_scale, tr
 from widgets.dialogs import WarningDialog, ErrorDialog
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QLineEdit, QComboBox, QTextEdit, QDoubleSpinBox, QFrame
 from services.project_service import get_clients_for_project, add_project, update_project
 from .project_helpers import (PROJECT_STATUSES, APPOINTMENT_STATUSES, PAYMENT_METHODS, SESSION_STATUSES, translate_value, format_money, get_date_format, format_date, get_card_dialog_style)
 
@@ -75,7 +72,7 @@ class ProjectEditDialog(QDialog):
         form = QFormLayout()
         form.setSpacing(12)
 
-        self.client = QComboBox()
+        self.client = DropdownComboBox()
         self.client.setCursor(Qt.PointingHandCursor)
 
         clients = get_clients_for_project()
@@ -105,7 +102,7 @@ class ProjectEditDialog(QDialog):
         self.price.setSuffix(" RUB" if self.language == "en" else " ₽")
         self.price.setValue(float(self.project.get("total_price") or 0))
 
-        self.status = QComboBox()
+        self.status = DropdownComboBox()
         self.status.setCursor(Qt.PointingHandCursor)
 
         for status in PROJECT_STATUSES:
@@ -173,27 +170,12 @@ class ProjectEditDialog(QDialog):
             return
 
         try:
-            with Session(engine) as session:
-                project = session.get(Project, self.project["id"])
-                if project is None:
-                    raise ValueError(self.t("no_projects_found"))
-
-                project.client_id = self.client.currentData()
-                project.name = self.name.text().strip()
-                project.description = (
-                    self.description.toPlainText().strip() or None
-                )
-                project.tattoo_location = (
-                    self.location.text().strip() or None
-                )
-                project.tattoo_size = self.size.text().strip() or None
-                project.total_price = self.price.value()
-
-                # В БД сохраняется исходное русское значение.
-                project.status = self.status.currentData()
-
-                session.commit()
-
+            update_project(
+                self.project["id"], self.client.currentData(), self.name.text(),
+                self.description.toPlainText().strip(), self.location.text().strip(),
+                self.size.text().strip(), self.price.value(), self.status.currentData(),
+                language=self.language,
+            )
             self.accept()
 
         except Exception as error:
@@ -208,10 +190,11 @@ class ProjectEditDialog(QDialog):
 
 class ProjectDialog(QDialog):
 
-    def __init__(self, parent=None, project=None, settings=None):
+    def __init__(self, parent=None, project=None, settings=None, client_id=None):
         super().__init__(parent)
 
         self.project = project
+        self.client_id = client_id
         self.settings = dict(settings or {})
         self.setObjectName("projectsPage")
         self.saved = False
@@ -274,9 +257,13 @@ class ProjectDialog(QDialog):
         form = QFormLayout()
         form.setSpacing(12)
 
-        self.client_combo = QComboBox()
+        self.client_combo = DropdownComboBox()
         self.client_combo.setCursor(Qt.PointingHandCursor)
         self.load_clients()
+        if self.project is None and self.client_id is not None:
+            index = self.client_combo.findData(self.client_id)
+            if index >= 0:
+                self.client_combo.setCurrentIndex(index)
 
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText(self.t("project_name_label"))
@@ -292,7 +279,7 @@ class ProjectDialog(QDialog):
         self.price_input.setDecimals(2)
         self.price_input.setSuffix(" ₽")
 
-        self.status_combo = QComboBox()
+        self.status_combo = DropdownComboBox()
         self.status_combo.setCursor(Qt.PointingHandCursor)
         # В интерфейсе показываем статус на выбранном языке,
         # а в качестве данных храним русское значение для базы данных.
@@ -434,7 +421,7 @@ class ProjectDialog(QDialog):
             QPushButton#closeBtn:hover {{
                 color: {c["RED"]};
             }}
-        """)
+        """ + get_dropdown_stylesheet(c))
 
     def save_project(self):
         client_id = self.client_combo.currentData()
@@ -474,7 +461,7 @@ class ProjectDialog(QDialog):
             )
 
             if self.project:
-                update_project(self.project["id"], *values)
+                update_project(self.project["id"], *values, language=self.language)
             else:
                 add_project(*values)
 

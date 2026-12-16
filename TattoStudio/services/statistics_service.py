@@ -2,6 +2,7 @@
 from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import select, func
+from sqlalchemy.orm import Session
 
 from database.connection import engine
 from models.client import Client
@@ -82,7 +83,7 @@ def get_statistics(start_date: date, end_date: date):
         monthly_projects[key] = 0
         monthly_clients[key] = 0
 
-    with engine.connect() as connection:
+    with Session(engine) as connection:
 
         # Clients created during the selected inclusive period.
         clients_total = connection.execute(
@@ -270,7 +271,7 @@ def get_statistics(start_date: date, end_date: date):
             reverse=True
         )
 
-    with engine.connect() as connection:
+    with Session(engine) as connection:
         upcoming = connection.execute(
             select(Appointment.id, Appointment.appointment_date, Project.name,
                    Client.full_name)
@@ -313,3 +314,59 @@ def get_statistics(start_date: date, end_date: date):
         ],
         "debts": debts
     }
+
+
+def get_admin_statistics(start, end):
+    from models.audit_log import AuditLog
+    from models.user import User
+    from services.security_context import current_user, is_administrator, require_current_permission
+
+    require_current_permission("statistics.read")
+
+    if start > end:
+        raise ValueError("Invalid period")
+    first = datetime.combine(start, time.min)
+    last = datetime.combine(end, time.max)
+    if (end - start).days < 46:
+        unit = "day"
+        dates = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+    elif (end.year - start.year) * 12 + end.month - start.month < 36:
+        unit = "month"
+        dates = iter_months(start, end)
+    else:
+        unit = "year"
+        dates = [date(y, 1, 1) for y in range(start.year, end.year + 1)]
+
+    def series(column, measure, bounds):
+        day = func.date(column)
+        query = select(day, measure).where(column.between(*bounds)).group_by(day)
+        values = dict.fromkeys(dates, 0)
+        for stamp, value in conn.execute(query):
+            if isinstance(stamp, str):
+                stamp = date.fromisoformat(stamp)
+            if unit == "year":
+                stamp = stamp.replace(day=1, month=1)
+            elif unit == "month":
+                stamp = stamp.replace(day=1)
+            values[stamp] += value
+        return list(values.values())
+
+    with engine.connect() as conn:
+        user = current_user.get()
+        if user and not is_administrator(conn, user):
+            raise PermissionError("Сводная статистика доступна администратору.")
+        actions = series(AuditLog.created_at, func.count(), (first, last))
+        projects = series(Project.created_at, func.count(), (start, end))
+        income = series(Payment.payment_date, func.sum(Payment.amount), (first, last))
+        count = func.count()
+        totals = {
+            "users": conn.scalar(select(count).select_from(User)),
+            "active": conn.scalar(select(count).where(User.is_active.is_(True))),
+            "clients": conn.scalar(select(count).select_from(Client)),
+            "projects": sum(projects),
+            "appointments": conn.scalar(select(count).where(Appointment.appointment_date.between(first, last))),
+            "payments": conn.scalar(select(count).where(Payment.payment_date.between(first, last))),
+            "income": sum(income),
+            "actions": sum(actions),
+        }
+    return totals, dates, unit, {"projects": projects, "actions": actions, "income": income}

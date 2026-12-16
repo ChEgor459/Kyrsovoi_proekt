@@ -1,15 +1,15 @@
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QLineEdit, QComboBox, QCheckBox, QDateEdit, QScrollArea, QGridLayout
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QDialog, QLineEdit, QCheckBox, QScrollArea, QGridLayout
+from widgets.dropdown import DropdownComboBox, CalendarDateEdit
+from PySide6.QtCore import Qt, QDate, QLocale, QSignalBlocker
+from PySide6.QtWidgets import QSizePolicy
+from views.statistics_charts import TrendPlot, format_money
+from services.statistics_service import get_admin_statistics
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from database.connection import engine
 from models.user import User, Role
-from services.authorization_service import require_permission, PERMISSIONS, role_permissions, set_role_permissions
+from services.authorization_service import require_permission, DEFAULTS, role_permissions, set_role_permissions
 from services.admin_service import list_logs, list_backups, create_backup, delete_backup, restore_backup
-from models.client import Client
-from models.project import Project
-from models.appointment import Appointment
-from models.payment import Payment
 from views.project_card import ProjectCardDialog
 from models.audit_log import AuditLog
 from services.audit_navigation import project_for_log, object_label, parse_target, PROJECT_OBJECTS
@@ -29,6 +29,7 @@ class AdminPagesMixin:
 
     def fill_log_table(self, table, rows, home=False):
         table.setRowCount(len(rows))
+        can_open = has_permission(self.user, "projects.read")
         for i, row in enumerate(rows):
             stamp = row["created_at"].strftime("%d.%m.%Y %H:%M") if row["created_at"] else "—"
             label = object_label(row["description"], self.language)
@@ -38,9 +39,9 @@ class AdminPagesMixin:
             item = table.item(i, 3)
             item.setData(Qt.ItemDataRole.UserRole, row["id"])
             kind, identifier = parse_target(row["description"])
-            if kind in PROJECT_OBJECTS and has_permission(self.user, "projects.read"):
+            if kind in PROJECT_OBJECTS and can_open:
                 from PySide6.QtGui import QColor
-                item.setForeground(QColor(self.colors["BLUE"]))
+                item.setForeground(QColor(self.colors["LINK"]))
                 item.setToolTip(self.text("Двойной щелчок: открыть карточку проекта", "Double-click to open project"))
 
 
@@ -111,38 +112,75 @@ class AdminPagesMixin:
         return page, layout
 
 
-    def create_placeholder_page(self, key):
+    def back_to_home_button(self):
+        back = QPushButton(self.text("Назад", "Back"))
+        back.setObjectName("secondaryButton")
+        back.clicked.connect(lambda: self.navigate("Главная"))
+        return back
+
+    def create_admin_page(self, key):
+        if key == "statistics":
+            return self.create_statistics_page()
         page, layout = self.create_scrolled_page()
 
         title = QLabel()
-        title.setStyleSheet("font-size: 22px; font-weight: bold;")
+        title.setStyleSheet(f"font-size: {self.scale['title']}px; font-weight: bold;")
 
-        description = QLabel()
-        description.setWordWrap(True)
 
         if key == "logs":
             title.setText(self.text("Журнал действий", "Action log"))
             table = QTableWidget(0, 4)
             table.setHorizontalHeaderLabels(["Дата", "Пользователь", "Действие", "Объект"] if self.language == "ru" else ["Date", "User", "Action", "Object"])
             table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-            filters = QHBoxLayout(); user_filter = QComboBox(); user_filter.addItem(self.text("Все пользователи", "All users"), None); action_filter = QLineEdit(); action_filter.setPlaceholderText(self.text("Тип действия", "Action type")); from_date = QDateEdit(QDate.currentDate().addMonths(-1)); to_date = QDateEdit(QDate.currentDate()); from_date.setCalendarPopup(True); to_date.setCalendarPopup(True); filters.addWidget(user_filter); filters.addWidget(action_filter); filters.addWidget(from_date); filters.addWidget(to_date); layout.addWidget(title); layout.addLayout(filters); layout.addWidget(table)
-            with Session(engine) as session:
-                for usr in session.scalars(select(User).order_by(User.full_name)).all(): user_filter.addItem(usr.full_name, usr.id)
-            refresh = QPushButton(self.text("Обновить", "Refresh")); layout.addWidget(refresh)
+            filters = QHBoxLayout()
+            user_filter, action_filter = DropdownComboBox(), DropdownComboBox()
+            action_filter.addItem(self.text("Все действия", "All actions"), None)
+            for code in ("login", "create", "update", "delete", "backup_create", "backup_restore", "backup_delete"):
+                action_filter.addItem(self.action_label(code), code)
+            filters.addWidget(user_filter, 1)
+            filters.addWidget(action_filter, 1)
+            from_date, to_date = CalendarDateEdit(QDate.currentDate().addMonths(-1)), CalendarDateEdit(QDate.currentDate())
+            for label, field in ((self.text("С", "From"), from_date), (self.text("По", "To"), to_date)):
+                field.setCalendarPopup(True)
+                field.setKeyboardTracking(False)
+                field.setLocale(QLocale(self.text("ru_RU", "en_US")))
+                field.setDisplayFormat(self.text("dd.MM.yyyy", "MM/dd/yyyy"))
+                filters.addWidget(QLabel(label))
+                filters.addWidget(field)
+            layout.addWidget(title)
+            layout.addLayout(filters)
+            layout.addWidget(table, 1)
+            def refresh_logs():
+                previous = user_filter.currentData()
+                with QSignalBlocker(user_filter), Session(engine) as session:
+                    user_filter.clear()
+                    user_filter.addItem(self.text("Все пользователи", "All users"), None)
+                    for usr in session.scalars(select(User).order_by(User.full_name)):
+                        user_filter.addItem(usr.full_name, usr.id)
+                    user_filter.setCurrentIndex(max(0, user_filter.findData(previous)))
+                load_logs()
+            refresh = QPushButton(self.text("Обновить", "Refresh"))
+            refresh.setObjectName("actionButton")
+            filters.addWidget(refresh)
             def load_logs():
                 try:
                     require_permission(self.user, "audit.read")
-                    action = action_filter.text().strip() or None
+                    action = action_filter.currentData()
                     start = from_date.date().toPython(); end = to_date.date().toPython()
                     from datetime import datetime, time
                     rows = list_logs(user_id=user_filter.currentData(), action=action, date_from=datetime.combine(start, time.min), date_to=datetime.combine(end, time.max)); table.setRowCount(len(rows))
                     self.fill_log_table(table, rows)
                 except Exception as error: self.show_error(self.text("Ошибка", "Error"), str(error))
             table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+            table.setSelectionBehavior(QAbstractItemView.SelectRows)
+            table.setSelectionMode(QAbstractItemView.SingleSelection)
             table.setShowGrid(False); table.verticalHeader().hide()
             table.cellDoubleClicked.connect(lambda row, column: self.open_log_object(table, row, column))
             from_date.dateChanged.connect(load_logs); to_date.dateChanged.connect(load_logs)
-            refresh.clicked.connect(load_logs); user_filter.currentIndexChanged.connect(load_logs); action_filter.textChanged.connect(load_logs); load_logs()
+            refresh.clicked.connect(refresh_logs); user_filter.currentIndexChanged.connect(load_logs); action_filter.currentIndexChanged.connect(load_logs)
+            layout.addWidget(self.back_to_home_button(), 0, Qt.AlignRight)
+            page.refresh_data = refresh_logs
+            refresh_logs()
             return page
 
         elif key == "backups":
@@ -166,12 +204,43 @@ class AdminPagesMixin:
                     color: {self.colors['WHITE']};
                 }}
             """)
-            layout.addWidget(title); layout.addWidget(table)
-            buttons = QHBoxLayout(); create = QPushButton(self.text("Создать копию", "Create backup")); restore = QPushButton(self.text("Восстановить", "Restore")); remove = QPushButton(self.text("Удалить", "Delete")); buttons.addWidget(create); buttons.addWidget(restore); buttons.addWidget(remove); layout.addLayout(buttons)
+            create = QPushButton(self.text("Создать копию", "Create backup"))
+            create.setObjectName("actionButton")
+            restore = QPushButton(self.text("Восстановить", "Restore"))
+            remove = QPushButton(self.text("Удалить", "Delete"))
+            header = QHBoxLayout()
+            header.addWidget(title, 1)
+            header.addWidget(create)
+            layout.addLayout(header)
+            layout.addWidget(table, 1)
+            path = QLineEdit()
+            path.setReadOnly(True)
+            buttons = QHBoxLayout()
+            buttons.addWidget(path, 1)
+            buttons.addWidget(restore)
+            buttons.addWidget(remove)
+            buttons.addWidget(self.back_to_home_button())
+            layout.addLayout(buttons)
+
+            def selection_changed():
+                rows = table.selectionModel().selectedRows()
+                restore.setEnabled(bool(rows))
+                remove.setEnabled(bool(rows))
+                value = table.item(rows[0].row(), 1).text() if rows else ""
+                path.setText(value)
+                path.setToolTip(value)
+                path.setCursorPosition(len(value))
+
+            table.itemSelectionChanged.connect(selection_changed)
             def load_backups():
                 try:
                     require_permission(self.user, "backups.manage")
-                    rows = list_backups(); table.setRowCount(len(rows))
+                    rows = list_backups()
+                    table.clearSelection()
+                    table.setRowCount(len(rows))
+                    path.setPlaceholderText(self.text("Выберите копию, чтобы увидеть путь", "Select a backup to view its path")
+                                            if rows else self.text("Копий пока нет", "No backups yet"))
+                    selection_changed()
                     for i, row in enumerate(rows):
                         size = row["size"]
                         created = row["created_at"].strftime("%d.%m.%Y %H:%M" if self.language == "ru" else "%m/%d/%Y %H:%M")
@@ -190,119 +259,321 @@ class AdminPagesMixin:
                 try: create_backup(self.user["id"]); load_backups(); self.show_info(self.text("Готово", "Done"), self.text("Резервная копия создана", "Backup created"))
                 except Exception as error: self.show_error(self.text("Ошибка", "Error"), str(error))
             def remove_backup():
+                rows = table.selectionModel().selectedRows()
+                if not rows: return
                 if not confirmed(self.text("Удалить выбранную резервную копию?", "Delete selected backup?")): return
-                row = table.currentRow()
-                if row < 0: return
+                row = rows[0].row()
                 try: delete_backup(self.user["id"], table.item(row, 0).data(Qt.ItemDataRole.UserRole)); load_backups()
                 except Exception as error: self.show_error(self.text("Ошибка", "Error"), str(error))
             def restore_selected():
+                rows = table.selectionModel().selectedRows()
+                if not rows: return
                 if not confirmed(self.text("Заменить текущие данные выбранной копией?", "Replace current data with the selected backup?")): return
-                row = table.currentRow()
-                if row < 0: return
+                row = rows[0].row()
                 try: restore_backup(self.user["id"], table.item(row, 0).data(Qt.ItemDataRole.UserRole)); load_backups(); self.show_info(self.text("Готово", "Done"), self.text("Данные восстановлены", "Data restored"))
                 except Exception as error: self.show_error(self.text("Ошибка", "Error"), str(error))
+            page.refresh_data = load_backups
             create.clicked.connect(make_backup); restore.clicked.connect(restore_selected); remove.clicked.connect(remove_backup); load_backups()
             return page
 
-        else:
-            title.setText(
-                self.text("Административная статистика", "Administrative statistics")
-            )
-            stats = QLabel(); stats.setWordWrap(True); from_date = QDateEdit(QDate.currentDate().addMonths(-1)); to_date = QDateEdit(QDate.currentDate()); from_date.setCalendarPopup(True); to_date.setCalendarPopup(True); periods = QHBoxLayout(); periods.addWidget(QLabel(self.text("С:", "From:"))); periods.addWidget(from_date); periods.addWidget(QLabel(self.text("По:", "To:"))); periods.addWidget(to_date); layout.addWidget(title); layout.addLayout(periods); layout.addWidget(stats)
-            from views.statistics_page import MonthlyChartWidget
-            from services.statistics_service import get_statistics
-            chart = MonthlyChartWidget(self.text("Динамика оплат", "Payment trends"), "", is_money=True, language=self.language, colors=self.colors, scale=self.scale)
-            layout.addWidget(chart)
-            projects_chart = MonthlyChartWidget(self.text("Динамика проектов", "Project trends"), "", is_money=False, language=self.language, colors=self.colors, scale=self.scale)
-            layout.addWidget(projects_chart)
-            actions_chart = MonthlyChartWidget(self.text("Динамика действий", "Action trends"), "", is_money=False, language=self.language, colors=self.colors, scale=self.scale)
-            layout.addWidget(actions_chart)
-            def load_stats():
-                try:
-                    require_permission(self.user, "statistics.read")
-                    with Session(engine) as session:
-                        from datetime import datetime, time
-                        start, end = from_date.date().toPython(), to_date.date().toPython()
-                        values = (session.query(User).count(), session.query(Client).count(), session.query(Project).filter(Project.created_at >= start, Project.created_at <= end).count(), session.query(Appointment).filter(Appointment.appointment_date >= datetime.combine(start, time.min), Appointment.appointment_date <= datetime.combine(end, time.max)).count(), session.query(Payment).filter(Payment.payment_date >= datetime.combine(start, time.min), Payment.payment_date <= datetime.combine(end, time.max)).count(), session.query(Payment.amount).filter(Payment.payment_date >= datetime.combine(start, time.min), Payment.payment_date <= datetime.combine(end, time.max)).all())
-                        from models.audit_log import AuditLog
-                        active_users = session.query(User).filter(User.is_active == True).count()
-                        actions = session.query(AuditLog).filter(AuditLog.created_at >= datetime.combine(start, time.min), AuditLog.created_at <= datetime.combine(end, time.max)).count()
-                        action_rows = session.query(AuditLog.created_at).filter(AuditLog.created_at >= datetime.combine(start, time.min), AuditLog.created_at <= datetime.combine(end, time.max)).all()
-                    trend = get_statistics(start, end); chart.set_data(trend["monthly_income"]); projects_chart.set_data(trend["monthly_projects"])
-                    buckets = {item["month"]: 0 for item in trend["monthly_projects"]}
-                    for (stamp,) in action_rows:
-                        month_key = f"{['янв','фев','мар','апр','май','июн','июл','авг','сен','окт','ноя','дек'][stamp.month - 1]} {stamp.year}"
-                        key = str(stamp.year) if str(stamp.year) in buckets else month_key
-                        if key in buckets: buckets[key] += 1
-                    actions_chart.set_data([{"month": key, "value": value} for key, value in buckets.items()])
-                    total = sum(float(v[0]) for v in values[5])
-                    stats.setText(self.text(f"Пользователей: {values[0]}\nКлиентов: {values[1]}\nПроектов: {values[2]}\nЗаписей: {values[3]}\nПлатежей: {values[4]}\nСумма оплат: {total:.2f}", f"Users: {values[0]}\nClients: {values[1]}\nProjects: {values[2]}\nAppointments: {values[3]}\nPayments: {values[4]}\nPayments total: {total:.2f}"))
-                    stats.setText(stats.text() + self.text(f"\nАктивных пользователей: {active_users}\nДействий: {actions}", f"\nActive users: {active_users}\nActions: {actions}"))
-                except Exception as error: self.show_error(self.text("Ошибка", "Error"), str(error))
-            refresh = QPushButton(self.text("Обновить", "Refresh")); refresh.clicked.connect(load_stats); layout.addWidget(refresh); load_stats()
-            return page
-
+    def create_statistics_page(self):
+        page, layout = self.create_scrolled_page()
+        text, c, scale = self.text, self.colors, self.scale
+        layout.setSpacing(14)
+        title = QLabel(text("Статистика администратора", "Administrator statistics"))
+        title.setStyleSheet(f"font-size: {scale['title']}px; font-weight: bold;")
         layout.addWidget(title)
-        layout.addWidget(description)
-        layout.addStretch()
 
+        filters = QHBoxLayout()
+        filters.setSpacing(10)
+        period = DropdownComboBox()
+        period.addItems([text("Сегодня", "Today"), text("Последние 7 дней", "Last 7 days"),
+                         text("Последние 30 дней", "Last 30 days"), text("Этот месяц", "This month"),
+                         text("Этот год", "This year"), text("Свой период", "Custom range")])
+        period.setCurrentIndex(2)
+        first, last = CalendarDateEdit(), CalendarDateEdit()
+        filters.addWidget(QLabel(text("Период", "Period")))
+        filters.addWidget(period)
+        for label, field in ((text("С", "From"), first), (text("По", "To"), last)):
+            field.setCalendarPopup(True)
+            field.setKeyboardTracking(False)
+            field.setDisplayFormat(text("dd.MM.yyyy", "MM/dd/yyyy"))
+            field.setLocale(QLocale(text("ru_RU", "en_US")))
+            filters.addWidget(QLabel(label))
+            filters.addWidget(field)
+        filters.addStretch()
+        refresh = QPushButton(text("Обновить", "Refresh"))
+        refresh.setObjectName("actionButton")
+        filters.addWidget(refresh)
+        layout.addLayout(filters)
+        message = QLabel()
+        message.setWordWrap(True)
+        message.setStyleSheet(f"color: {c['MUTED']}; font-size: {scale['control']}px;")
+        layout.addWidget(message)
+
+        cards = QGridLayout()
+        cards.setSpacing(12)
+        labels = {
+            "users": text("Всего пользователей", "Total users"),
+            "active": text("Активных пользователей", "Active users"),
+            "clients": text("Всего клиентов", "Total clients"),
+            "projects": text("Новых проектов", "New projects"),
+            "appointments": text("Записей", "Appointments"),
+            "income": text("Сумма оплат", "Payments received"),
+            "actions": text("Действий", "Actions"),
+        }
+        numbers = {}
+        for i, (key, label) in enumerate(labels.items()):
+            card = QFrame()
+            card.setObjectName("contentCard")
+            inner = QVBoxLayout(card)
+            inner.setContentsMargins(15, 11, 15, 11)
+            caption = QLabel(label)
+            caption.setWordWrap(True)
+            caption.setStyleSheet(f"color: {c['MUTED']}; font-size: {scale['control']}px;")
+            number = numbers[key] = QLabel("—")
+            number.setObjectName("metric_" + key)
+            number.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            number.setStyleSheet(f"font-size: {scale['h1']}px; font-weight: bold;")
+            inner.addWidget(caption)
+            inner.addWidget(number)
+            cards.addWidget(card, i // 4, i % 4)
+            cards.setColumnStretch(i % 4, 1)
+        layout.addLayout(cards)
+
+        charts = QHBoxLayout()
+        charts.setSpacing(12)
+        plots = []
+        mode = DropdownComboBox()
+        mode.addItems([text("Проекты", "Projects"), text("Оплаты", "Payments")])
+        for i, label in enumerate((text("Действия пользователей", "User activity"),
+                                   text("Динамика проектов", "Project trends"))):
+            panel = QFrame()
+            panel.setObjectName("contentCard")
+            box = QVBoxLayout(panel)
+            box.setContentsMargins(16, 13, 16, 13)
+            header = QHBoxLayout()
+            heading = QLabel(label)
+            heading.setStyleSheet(f"font-size: {scale['h2']}px; font-weight: bold;")
+            heading.setMinimumHeight(36)
+            header.addWidget(heading, 1)
+            if i:
+                header.addWidget(mode)
+            box.addLayout(header)
+            plot = TrendPlot(c, scale, self.language)
+            plots.append(plot)
+            box.addWidget(plot, 1)
+            charts.addWidget(panel, 1)
+        layout.addLayout(charts, 1)
+        series = {}
+        ticks = []
+
+        def switch_plot():
+            money = mode.currentIndex() == 1
+            heading.setText(text("Динамика оплат", "Payment trends") if money else text("Динамика проектов", "Project trends"))
+            if series:
+                plots[1].set_series(ticks, series["income" if money else "projects"], c["GREEN"], money)
+
+        def reload():
+            start, end = first.date().toPython(), last.date().toPython()
+            if start > end:
+                message.setText(text("Начало периода должно быть не позже окончания.", "Start date must not be after end date."))
+                for widget in (cards, charts):
+                    for i in range(widget.count()):
+                        widget.itemAt(i).widget().hide()
+                return
+            try:
+                require_permission(self.user, "statistics.read")
+                totals, dates, unit, data = get_admin_statistics(start, end)
+            except Exception as error:
+                self.show_error(text("Ошибка", "Error"), str(error))
+                return
+            for widget in (cards, charts):
+                for i in range(widget.count()):
+                    widget.itemAt(i).widget().show()
+            for key, number in numbers.items():
+                value = totals[key]
+                rendered = format_money(value, self.language) if key == "income" else f"{value:,}".replace(",", " ")
+                number.setText(rendered)
+                number.setToolTip(rendered)
+            series.update(data)
+            pattern = {"day": text("%d.%m", "%m/%d"), "month": "%m.%Y", "year": "%Y"}[unit]
+            ticks[:] = [day.strftime(pattern) for day in dates]
+            plots[0].set_series(ticks, data["actions"], c["BORDER_FOCUS"])
+            switch_plot()
+            grouping = {"day": text("по дням", "daily"), "month": text("по месяцам", "monthly"),
+                        "year": text("по годам", "yearly")}[unit]
+            message.setText(text(f"Пользователи и клиенты — на сегодня. Остальные показатели — за период, {grouping}.",
+                                 f"Users and clients are current totals. Other metrics cover the selected period, grouped {grouping}."))
+
+        def preset(index):
+            if index == 5:
+                first.setFocus()
+                return
+            today = QDate.currentDate()
+            starts = [today, today.addDays(-6), today.addDays(-29), QDate(today.year(), today.month(), 1),
+                      QDate(today.year(), 1, 1)]
+            with QSignalBlocker(first), QSignalBlocker(last):
+                first.setDate(starts[index])
+                last.setDate(today)
+            reload()
+
+        def dates_changed():
+            with QSignalBlocker(period):
+                period.setCurrentIndex(5)
+            reload()
+
+        first.dateChanged.connect(dates_changed)
+        last.dateChanged.connect(dates_changed)
+        period.currentIndexChanged.connect(preset)
+        mode.currentIndexChanged.connect(switch_plot)
+        refresh.clicked.connect(reload)
+        page.refresh_data = lambda: preset(period.currentIndex()) if period.currentIndex() != 5 else reload()
+        preset(period.currentIndex())
         return page
 
 
     def create_roles_page(self):
         page, layout = self.create_scrolled_page()
-        layout.setAlignment(Qt.AlignTop)
-        title = QLabel(self.text("Роли и права", "Roles and permissions")); title.setStyleSheet(f"font-size: {self.scale['title']}px; font-weight: bold;"); layout.addWidget(title)
-        role_combo = QComboBox(); role_name = QLineEdit(); role_name.setPlaceholderText(self.text("Название роли", "Role name")); role_desc = QLineEdit(); role_desc.setPlaceholderText(self.text("Описание", "Description")); layout.addWidget(role_combo); layout.addWidget(role_name); layout.addWidget(role_desc)
-        checks = {}
+        text = self.text
+        header = QHBoxLayout()
+        title = QLabel(text("Роли и права", "Roles and permissions"))
+        title.setStyleSheet(f"font-size: {self.scale['title']}px; font-weight: bold;")
+        add = QPushButton(text("Добавить", "Add"))
+        add.setObjectName("actionButton")
+        header.addWidget(title, 1)
+        header.addWidget(add)
+        layout.addLayout(header)
+        table = QTableWidget(0, 2)
+        table.setHorizontalHeaderLabels([text("Роль", "Role"), text("Доступные функции", "Available functions")])
+        table.setSelectionMode(QAbstractItemView.SingleSelection)
+        table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        table.verticalHeader().hide()
+        table.setShowGrid(False)
+        table.setAlternatingRowColors(True)
+        layout.addWidget(table, 1)
+        actions = QHBoxLayout()
+        edit = QPushButton(text("Изменить", "Edit"))
+        remove = QPushButton(text("Удалить", "Delete"))
+        actions.addWidget(edit)
+        actions.addWidget(remove)
+        actions.addStretch()
+        actions.addWidget(self.back_to_home_button())
+        layout.addLayout(actions)
         labels = {"clients.read": ("Просмотр клиентов", "View clients"), "clients.write": ("Изменение клиентов", "Edit clients"), "appointments.read": ("Просмотр записей", "View appointments"), "appointments.write": ("Изменение записей", "Edit appointments"), "projects.read": ("Просмотр проектов", "View projects"), "projects.write": ("Изменение проектов", "Edit projects"), "sessions.write": ("Управление сеансами", "Manage sessions"), "media.write": ("Файлы эскизов и фото", "Sketches and photos"), "payments.write": ("Управление оплатами", "Manage payments"), "statistics.read": ("Статистика", "Statistics"), "settings.write": ("Настройки", "Settings"), "users.manage": ("Пользователи", "Users"), "roles.manage": ("Роли и права", "Roles and permissions"), "audit.read": ("Журнал действий", "Audit log"), "backups.manage": ("Резервное копирование", "Backups")}
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(25); grid.setVerticalSpacing(12)
-        for index, permission in enumerate(sorted(PERMISSIONS)):
-            ru, en = labels.get(permission, (permission, permission)); check = QCheckBox(ru if self.language == "ru" else en); check.setToolTip(permission); checks[permission] = check; grid.addWidget(check, index // 2, index % 2)
-        layout.addLayout(grid); actions = QHBoxLayout(); save = QPushButton(self.text("Сохранить роль", "Save role")); create = QPushButton(self.text("Создать роль", "Create role")); remove = QPushButton(self.text("Удалить роль", "Delete role")); back = QPushButton(self.text("Назад", "Back")); actions.addWidget(save); actions.addWidget(create); actions.addWidget(remove); actions.addWidget(back); layout.addLayout(actions)
-        def load_roles():
-            role_combo.clear()
+
+        def selected():
+            rows = table.selectionModel().selectedRows()
+            return table.item(rows[0].row(), 0).data(Qt.UserRole) if rows else None
+
+        def update_actions():
+            item = selected()
+            edit.setEnabled(bool(item))
+            remove.setEnabled(bool(item and item[1] not in DEFAULTS))
+
+        def load_roles(focus=None):
+            table.clearSelection()
             with Session(engine) as session:
-                for role in session.scalars(select(Role).order_by(Role.name)).all(): role_combo.addItem(role.name, role.id)
-            if role_combo.currentData() is not None:
-                with Session(engine) as session:
-                    role = session.get(Role, role_combo.currentData()); role_name.setText(role.name); role_desc.setText(role.description or "")
-            load_permissions()
-        def load_permissions():
-            if role_combo.currentData() is None: return
-            with Session(engine) as session:
-                selected_role = session.get(Role, role_combo.currentData())
-                role_name.setText(selected_role.name)
-                role_desc.setText(selected_role.description or "")
-            allowed = role_permissions(role_combo.currentData())
-            for name, check in checks.items(): check.setChecked(name in allowed)
-        def save_permissions():
-            try:
-                require_permission(self.user, "roles.manage")
-                if not role_name.text().strip(): raise ValueError(self.text("Введите название роли", "Enter role name"))
-                with Session(engine) as session:
-                    role = session.get(Role, role_combo.currentData())
-                    if role.name in {"Мастер", "Администратор"} and role.name != role_name.text().strip(): raise ValueError(self.text("Встроенную роль нельзя переименовать", "Built-in roles cannot be renamed"))
-                    role.name = role_name.text().strip(); role.description = role_desc.text().strip() or None; session.commit()
-                set_role_permissions(role_combo.currentData(), {name for name, check in checks.items() if check.isChecked()})
-                load_roles()
-                self.show_info(self.text("Готово", "Done"), self.text("Права роли сохранены", "Permissions saved"))
-            except Exception as error: self.show_error(self.text("Ошибка", "Error"), str(error))
-        def create_role():
-            try:
-                require_permission(self.user, "roles.manage")
-                with Session(engine) as session:
-                    if not role_name.text().strip(): raise ValueError(self.text("Введите название роли", "Enter role name"))
-                    session.add(Role(name=role_name.text().strip(), description=role_desc.text().strip() or None)); session.commit()
-                load_roles()
-            except Exception as error: self.show_error(self.text("Ошибка", "Error"), str(error))
+                data = session.execute(select(Role.id, Role.name, Role.description).order_by(Role.name)).all()
+            table.setRowCount(len(data))
+            for row, (uid, name, desc) in enumerate(data):
+                allowed = role_permissions(uid)
+                if name == "Мастер":
+                    allowed &= DEFAULTS[name]
+                role = QTableWidgetItem(name if self.language == "ru" else
+                                        {"Мастер":"Master", "Администратор":"Administrator"}.get(name, name))
+                role.setData(Qt.UserRole, (uid, name, desc))
+                role.setToolTip(desc or name)
+                table.setItem(row, 0, role)
+                rights = ", ".join(text(*v) for k, v in labels.items() if k in allowed)
+                table.setItem(row, 1, QTableWidgetItem(rights or text("Нет прав", "No permissions")))
+                if uid == focus:
+                    table.selectRow(row)
+            table.resizeRowsToContents()
+            update_actions()
+
+        def role_dialog(item=None):
+            uid, name, description = item or (None, "", "")
+            dialog = QDialog(self)
+            dialog.setWindowTitle(text("Изменить роль", "Edit role") if uid else text("Добавить роль", "Add role"))
+            dialog.setMinimumWidth(620)
+            dialog.setStyleSheet(f"QDialog {{background: {self.colors['BG']};}}")
+            form = QVBoxLayout(dialog)
+            form.setContentsMargins(22, 20, 22, 20)
+            form.setSpacing(12)
+            role_name, desc = QLineEdit(name), QLineEdit(description or "")
+            role_name.setReadOnly(name in DEFAULTS)
+            role_name.setMaxLength(50)
+            desc.setMaxLength(255)
+            form.addWidget(QLabel(text("Название роли", "Role name")))
+            form.addWidget(role_name)
+            form.addWidget(QLabel(text("Описание", "Description")))
+            form.addWidget(desc)
+            panel = QFrame()
+            panel.setObjectName("contentCard")
+            grid = QGridLayout(panel)
+            grid.setSpacing(14)
+            allowed = role_permissions(uid) if uid else set()
+            checks = {}
+            for i, (code, pair) in enumerate(labels.items()):
+                check = checks[code] = QCheckBox(text(*pair))
+                check.setEnabled(name != "Мастер" or code in DEFAULTS["Мастер"])
+                check.setChecked(check.isEnabled() and code in allowed)
+                grid.addWidget(check, i // 2, i % 2)
+            form.addWidget(panel)
+            buttons = QHBoxLayout()
+            cancel = QPushButton(text("Отмена", "Cancel"))
+            cancel.clicked.connect(dialog.reject)
+            save = QPushButton(text("Сохранить", "Save"))
+            save.setObjectName("actionButton")
+            save.setDefault(True)
+            buttons.addStretch()
+            buttons.addWidget(cancel)
+            buttons.addWidget(save)
+            form.addLayout(buttons)
+
+            def commit():
+                try:
+                    require_permission(self.user, "roles.manage")
+                    if not role_name.text().strip():
+                        role_name.setFocus()
+                        raise ValueError(text("Введите название роли", "Enter role name"))
+                    permissions = {key for key, check in checks.items() if check.isChecked()}
+                    saved = set_role_permissions(uid, permissions, name=role_name.text().strip(),
+                                                 description=desc.text().strip() or None)
+                except Exception as error:
+                    self.show_error(text("Ошибка", "Error"), str(error))
+                    return
+                dialog.accept()
+                load_roles(saved)
+
+            save.clicked.connect(commit)
+            dialog.exec()
+            dialog.deleteLater()
+
         def remove_role():
+            item = selected()
+            if not item:
+                return
             try:
                 require_permission(self.user, "roles.manage")
-                confirm = AdminConfirmDialog(self.text("Удаление роли", "Delete role"), self.text("Удалить выбранную роль?", "Delete selected role?"), language=self.language, colors=self.colors, font_size=self.settings.get("font_size", "normal"), parent=self)
-                if confirm.exec() != QDialog.DialogCode.Accepted: return
-                delete_role(role_combo.currentData()); load_roles()
-            except Exception as error: self.show_error(self.text("Ошибка", "Error"), str(error))
-        role_combo.currentIndexChanged.connect(load_permissions); save.clicked.connect(save_permissions); create.clicked.connect(create_role); remove.clicked.connect(remove_role); back.clicked.connect(lambda: self.navigate("Главная")); load_roles()
+                confirm = AdminConfirmDialog(text("Удаление роли", "Delete role"),
+                    text("Удалить выбранную роль?", "Delete selected role?"), language=self.language,
+                    colors=self.colors, font_size=self.settings.get("font_size", "normal"), parent=self)
+                if confirm.exec():
+                    delete_role(item[0])
+                    load_roles()
+            except Exception as error:
+                self.show_error(text("Ошибка", "Error"), str(error))
+
+        add.clicked.connect(lambda: role_dialog())
+        edit.clicked.connect(lambda: role_dialog(selected()))
+        table.cellDoubleClicked.connect(lambda *_: role_dialog(selected()))
+        table.itemSelectionChanged.connect(update_actions)
+        remove.clicked.connect(remove_role)
+        page.refresh_data = load_roles
+        load_roles()
         return page

@@ -7,6 +7,7 @@ from database.connection import engine
 from models.client import Client
 from models.project import Project
 from models.appointment import Appointment
+from models.session import TattooSession
 
 
 def get_clients(search=""):
@@ -61,6 +62,14 @@ def get_client_details(client_id):
             .order_by(Appointment.appointment_date.desc())
         ).all()
 
+        visits = session.execute(
+            select(TattooSession.session_date, Project.id, Project.name, TattooSession.session_number,
+                   TattooSession.notes)
+            .join(Project, Project.id == TattooSession.project_id)
+            .where(Project.client_id == client_id, TattooSession.status.in_(["Завершён", "Завершен"]))
+            .order_by(TattooSession.session_date.desc())
+        ).all()
+
         projects_data = [
             {
                 "id": project.id,
@@ -97,7 +106,8 @@ def get_client_details(client_id):
             "email": client.email or "",
             "notes": client.notes or "",
             "projects": projects_data,
-            "appointments": appointments_data
+            "appointments": appointments_data,
+            "history": visits
         }
 
 

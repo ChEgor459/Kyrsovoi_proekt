@@ -1,5 +1,6 @@
 from datetime import datetime, date
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QFrame, QLineEdit, QComboBox, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCalendarWidget, QDateEdit, QDialog
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QFrame, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QCalendarWidget, QDialog
+from widgets.dropdown import DropdownComboBox, CalendarDateEdit
 from PySide6.QtCore import Qt, QDate, Signal
 from PySide6.QtGui import QColor
 from services.appointment_service import get_appointments
@@ -100,6 +101,7 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
 
         self.calendar = QCalendarWidget()
         self.calendar.setGridVisible(False)
+        self.calendar.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
         self.calendar.setFirstDayOfWeek(Qt.Monday)
         self.calendar.setLocale(get_calendar_locale(self.language))
         self.calendar.setMinimumHeight(270)
@@ -139,14 +141,13 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         self.search_input = QLineEdit()
         self.search_input.textChanged.connect(self.refresh_data)
 
-        self.status_filter = QComboBox()
+        self.status_filter = DropdownComboBox()
         self.status_filter.setCursor(Qt.PointingHandCursor)
         self.status_filter.currentIndexChanged.connect(
             self.refresh_data
         )
 
-        self.date_from = QDateEdit()
-        self.date_from.setCalendarPopup(False)
+        self.date_from = CalendarDateEdit()
         self.date_from.setDisplayFormat(
             get_date_display_format(self.language)
         )
@@ -154,8 +155,7 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
             QDate.currentDate().addMonths(-1)
         )
 
-        self.date_to = QDateEdit()
-        self.date_to.setCalendarPopup(False)
+        self.date_to = CalendarDateEdit()
         self.date_to.setDisplayFormat(
             get_date_display_format(self.language)
         )
@@ -163,34 +163,10 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
             QDate.currentDate().addMonths(3)
         )
 
-        self.from_button = QPushButton("...")
-        self.from_button.setFixedWidth(36)
-        self.from_button.setCursor(Qt.PointingHandCursor)
-        self.from_button.clicked.connect(
-            lambda: self.choose_filter_date(self.date_from)
-        )
-
-        self.to_button = QPushButton("...")
-        self.to_button.setFixedWidth(36)
-        self.to_button.setCursor(Qt.PointingHandCursor)
-        self.to_button.clicked.connect(
-            lambda: self.choose_filter_date(self.date_to)
-        )
-
-        from_row = QHBoxLayout()
-        from_row.addWidget(self.date_from)
-        from_row.addWidget(self.from_button)
-
-        to_row = QHBoxLayout()
-        to_row.addWidget(self.date_to)
-        to_row.addWidget(self.to_button)
-
-        from_widget = QWidget()
-        from_widget.setLayout(from_row)
-
-        to_widget = QWidget()
-        to_widget.setLayout(to_row)
-
+        for field in (self.date_from, self.date_to):
+            field.setCalendarPopup(True)
+            field.setKeyboardTracking(False)
+            field.setLocale(get_calendar_locale(self.language))
         self.lbl_search = QLabel()
         self.lbl_status = QLabel()
         self.lbl_from = QLabel()
@@ -202,8 +178,8 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         filters.addWidget(self.status_filter, 1, 1)
         filters.addWidget(self.lbl_from, 2, 0)
         filters.addWidget(self.lbl_to, 2, 1)
-        filters.addWidget(from_widget, 3, 0)
-        filters.addWidget(to_widget, 3, 1)
+        filters.addWidget(self.date_from, 3, 0)
+        filters.addWidget(self.date_to, 3, 1)
 
         right_layout.addLayout(filters)
 
@@ -212,7 +188,7 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         self.apply_button = QPushButton()
         self.apply_button.setObjectName("primary")
         self.apply_button.setCursor(Qt.PointingHandCursor)
-        self.apply_button.clicked.connect(self.refresh_data)
+        self.apply_button.clicked.connect(self.clear_selected_date)
 
         self.reset_button = QPushButton()
         self.reset_button.setCursor(Qt.PointingHandCursor)
@@ -222,7 +198,7 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         filter_buttons.addWidget(self.reset_button)
         filter_buttons.addStretch()
 
-        right_layout.addLayout(filter_buttons)
+
 
         self.count_label = QLabel()
         self.prev_button = QPushButton()
@@ -230,6 +206,7 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         self.prev_button.clicked.connect(self.previous_page)
         self.next_button.clicked.connect(self.next_page)
         pagination = QHBoxLayout()
+        pagination.addLayout(filter_buttons)
         pagination.addWidget(self.count_label)
         pagination.addStretch()
         pagination.addWidget(self.prev_button)
@@ -239,6 +216,7 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         self.table = QTableWidget()
         self.table.setColumnCount(6)
         self.table.setColumnHidden(5, True)
+        self.table.setColumnHidden(4, True)
         self.table.setAlternatingRowColors(True)
         self.table.setEditTriggers(
             QAbstractItemView.NoEditTriggers
@@ -286,7 +264,7 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         self.move_button.clicked.connect(self.move_record)
 
         self.cancel_button = QPushButton()
-        self.cancel_button.setObjectName("danger")
+        self.cancel_button.setObjectName("secondary")
         self.cancel_button.setCursor(Qt.PointingHandCursor)
         self.cancel_button.clicked.connect(self.cancel_record)
 
@@ -300,7 +278,11 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         actions.addWidget(self.edit_button, 0, 0)
         actions.addWidget(self.move_button, 0, 1)
         actions.addWidget(self.cancel_button, 0, 2)
-        actions.addWidget(self.open_project_button, 1, 0, 1, 2)
+        self.delete_button = QPushButton()
+        self.delete_button.setObjectName("danger")
+        self.delete_button.clicked.connect(self.delete_record)
+        actions.addWidget(self.delete_button, 1, 1)
+        actions.addWidget(self.open_project_button, 1, 0)
 
         self.back_button = QPushButton()
         self.back_button.setCursor(Qt.PointingHandCursor)
@@ -335,9 +317,9 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
         )
 
         self.all_dates_button.setText(
-            "Показать все даты"
+            "Вернуться к периоду"
             if self.language == "ru"
-            else "Show all dates"
+            else "Back to date range"
         )
 
         if self.selected_date:
@@ -408,9 +390,8 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
             get_date_display_format(self.language)
         )
 
-        self.calendar.setLocale(
-            get_calendar_locale(self.language)
-        )
+        for control in (self.calendar, self.date_from, self.date_to):
+            control.setLocale(get_calendar_locale(self.language))
 
         self.apply_button.setText(
             "Применить"
@@ -441,12 +422,10 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
             self.t("appointment_cancel_btn")
         )
 
-        self.open_project_button.setText(
-            self.t("open")
-            + (" проект" if self.language == "ru" else " project")
-        )
         self.back_button.setText("Назад" if self.language == "ru" else "Back")
-        self.prev_button.setText("Назад" if self.language == "ru" else "Previous")
+        self.open_project_button.setText(self.t("open"))
+        self.delete_button.setText(self.t("delete"))
+        self.prev_button.setText("Предыдущая" if self.language == "ru" else "Previous")
         self.next_button.setText("Далее" if self.language == "ru" else "Next")
 
         self.apply_theme()
@@ -471,27 +450,6 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
             f"font-size: {s['base']}px;"
             f"color: {c['WHITE']};"
         )
-
-
-    def choose_filter_date(self, date_widget):
-        current = date_widget.date().toPython()
-
-        dialog = DatePickerDialog(
-            current,
-            self,
-            settings=self.settings
-        )
-
-        if dialog.exec() == QDialog.Accepted:
-            selected = dialog.get_date()
-
-            date_widget.setDate(
-                QDate(
-                    selected.year,
-                    selected.month,
-                    selected.day
-                )
-            )
 
 
     def on_calendar_date_changed(self):
@@ -551,6 +509,9 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
                 self.t("invalid_period_title")
             )
             self.table.setRowCount(0)
+            self.appointments = []
+            self.prev_button.setEnabled(False)
+            self.next_button.setEnabled(False)
             return
 
         try:
@@ -566,12 +527,18 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
                 status=query_status,
                 date_from=start_date,
                 date_to=end_date,
-                limit=self.page_size,
+                limit=self.page_size + 1,
                 offset=self.page * self.page_size
             )
 
+            self.prev_button.setVisible(self.page > 0 or len(self.appointments) > self.page_size)
+            self.next_button.setVisible(self.page > 0 or len(self.appointments) > self.page_size)
             self.prev_button.setEnabled(self.page > 0)
-            self.next_button.setEnabled(len(self.appointments) == self.page_size)
+            self.next_button.setEnabled(len(self.appointments) > self.page_size)
+            self.appointments = self.appointments[:self.page_size]
+            if not self.appointments and self.page:
+                self.page = 0
+                return self.refresh_data()
 
             self.fill_table()
 
@@ -593,7 +560,7 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
 
 
     def next_page(self):
-        if len(self.appointments) == self.page_size:
+        if self.next_button.isEnabled():
             self.page += 1
             self.refresh_data()
 
@@ -668,16 +635,17 @@ class AppointmentsPage(AppointmentActionsMixin, QWidget):
 
                 self.table.setItem(row, column, item)
 
+            for column in range(4):
+                cell = self.table.item(row, column)
+                if cell:
+                    cell.setToolTip(cell.text() + ("\n" + appointment["notes"] if appointment.get("notes") else ""))
             self.table.setRowHeight(row, 44)
 
-        count_text = (
-            f"Записей: {len(self.appointments)}"
-            if self.language == "ru"
-            else f"Appointments: {len(self.appointments)}"
-        )
-
-        self.count_label.setText(count_text)
-
+        start = self.page * self.page_size
+        shown = str(len(self.appointments))
+        if self.page or self.next_button.isEnabled():
+            shown = f"{start + 1}–{start + len(self.appointments)}"
+        self.count_label.setText(("Записей: " if self.language == "ru" else "Appointments: ") + shown)
 
     def get_selected_appointment(self):
         row = self.table.currentRow()

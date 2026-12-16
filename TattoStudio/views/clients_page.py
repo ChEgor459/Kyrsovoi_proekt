@@ -27,7 +27,6 @@ class ClientsPage(QWidget):
 
         self.build_interface()
         self.apply_settings(self.settings)
-        self.load_clients()
 
     def get_app_settings(self):
         window = self.window()
@@ -93,6 +92,9 @@ class ClientsPage(QWidget):
         )
 
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(44)
+        self.table.setShowGrid(True)
+        self.table.setAlternatingRowColors(True)
 
         self.table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
@@ -135,6 +137,7 @@ class ClientsPage(QWidget):
             self.remove_selected_client
         )
         self.back_button.clicked.connect(self.back_requested.emit)
+        self.table.itemSelectionChanged.connect(self.update_actions)
 
         bottom.addWidget(self.count_label)
         bottom.addStretch()
@@ -215,16 +218,8 @@ class ClientsPage(QWidget):
         c = self.colors
         font = self.get_font_size()
 
-        # Цвет выделения как в остальных разделах приложения.
-        if self.settings.get("theme") == "light":
-            selected_bg = "#DB9EE5"
-            selected_text = "#000000"
-        else:
-            selected_bg = c["SELECTED"]
-            selected_text = c["WHITE"]
-
-        inactive_selected_bg = selected_bg
-
+        selected_bg = c["SELECTED"]
+        selected_text = c["WHITE"]
         self.setStyleSheet(f"""
             QWidget {{
                 background-color: {c["BG"]};
@@ -255,6 +250,7 @@ class ClientsPage(QWidget):
                 alternate-background-color: {c["TABLE_ALT"]};
                 color: {c["WHITE"]};
                 border: 1px solid {c["BORDER"]};
+                border-radius: 8px;
                 gridline-color: {c["BORDER"]};
                 selection-background-color: {selected_bg};
                 selection-color: {selected_text};
@@ -271,14 +267,15 @@ class ClientsPage(QWidget):
             }}
 
             QTableWidget::item:selected:!active {{
-                background-color: {inactive_selected_bg};
+                background-color: {selected_bg};
                 color: {selected_text};
             }}
 
             QHeaderView::section {{
-                background-color: {c["PANEL"]};
+                background-color: {c["HEADER_BG"]};
                 color: {c["MUTED"]};
                 border: none;
+                border-bottom: 1px solid {c["BORDER"]};
                 padding: 12px;
                 font-size: {font}px;
                 font-weight: bold;
@@ -294,9 +291,8 @@ class ClientsPage(QWidget):
                 font-weight: bold;
             }}
 
-            QPushButton:hover {{
-                background-color: {c["BLUE_HOVER"]};
-            }}
+            QPushButton:hover {{ background-color: {c["BLUE_HOVER"]}; }}
+            QPushButton:disabled {{ background-color: {c["HEADER_BG"]}; color: {c["MUTED"]}; }}
         """)
 
         self.delete_button.setStyleSheet(f"""
@@ -310,9 +306,8 @@ class ClientsPage(QWidget):
                 font-weight: bold;
             }}
 
-            QPushButton:hover {{
-                background-color: {c["RED"]};
-            }}
+            QPushButton:hover {{ background-color: {c["RED_HOVER"]}; }}
+            QPushButton:disabled {{ background-color: {c["HEADER_BG"]}; color: {c["MUTED"]}; }}
         """)
 
         self.update_texts()
@@ -353,6 +348,10 @@ class ClientsPage(QWidget):
         try:
             search = self.search_input.text()
             all_clients = get_clients(search)
+            pages = max(1, (len(all_clients) + self.client_page_size - 1) // self.client_page_size)
+            self.client_page = min(self.client_page, pages - 1)
+            self.table.clearSelection()
+            self.update_actions()
             start = self.client_page * self.client_page_size
             self.clients = all_clients[start:start + self.client_page_size]
 
@@ -374,13 +373,15 @@ class ClientsPage(QWidget):
                         client["id"]
                     )
 
+                    item.setToolTip(str(value))
                     self.table.setItem(row, column, item)
 
-            self.count_label.setText(
-                self.t("total").format(
-                    count=f"{len(all_clients)} (стр. {self.client_page + 1})" if self.settings.get("language", "ru") == "ru" else f"{len(all_clients)} (page {self.client_page + 1})"
-                )
-            )
+            count = self.t("total").format(count=len(all_clients))
+            if pages > 1:
+                count += f"  ·  {self.client_page + 1} / {pages}"
+            self.count_label.setText(count)
+            self.prev_button.setVisible(pages > 1)
+            self.next_button.setVisible(pages > 1)
             self.prev_button.setEnabled(self.client_page > 0)
             self.next_button.setEnabled(start + self.client_page_size < len(all_clients))
 
@@ -403,8 +404,13 @@ class ClientsPage(QWidget):
     # Выбор клиента
     # -----------------------------------------------------
 
+    def update_actions(self):
+        for button in (self.open_button, self.edit_button, self.delete_button):
+            button.setEnabled(bool(self.table.selectionModel().selectedRows()))
+
     def get_selected_client(self):
-        row = self.table.currentRow()
+        rows = self.table.selectionModel().selectedRows()
+        row = rows[0].row() if rows else -1
 
         if row < 0:
             self.show_message(
@@ -439,29 +445,10 @@ class ClientsPage(QWidget):
             settings=self.settings
         )
 
+        dialog.on_save = lambda: add_client(**dialog.data)
         if dialog.exec():
-            try:
-                data = dialog.data
-
-                add_client(
-                    data["full_name"],
-                    data["phone"],
-                    data["email"],
-                    data["notes"]
-                )
-
-                self.load_clients()
-
-            except Exception as error:
-                self.show_message(
-                    self.t("error"),
-                    self.t("add_error").format(error=error),
-                    "error"
-                )
-
-    # -----------------------------------------------------
-    # Редактирование клиента
-    # -----------------------------------------------------
+            self.load_clients()
+        dialog.deleteLater()
 
     def edit_selected_client(self):
         client = self.get_selected_client()
@@ -478,30 +465,10 @@ class ClientsPage(QWidget):
             self.settings
         )
 
+        dialog.on_save = lambda: update_client(client['id'], **dialog.data)
         if dialog.exec():
-            try:
-                data = dialog.data
-
-                update_client(
-                    client["id"],
-                    data["full_name"],
-                    data["phone"],
-                    data["email"],
-                    data["notes"]
-                )
-
-                self.load_clients()
-
-            except Exception as error:
-                self.show_message(
-                    self.t("error"),
-                    self.t("edit_error").format(error=error),
-                    "error"
-                )
-
-    # -----------------------------------------------------
-    # Карточка клиента
-    # -----------------------------------------------------
+            self.load_clients()
+        dialog.deleteLater()
 
     def open_selected_client(self):
         client = self.get_selected_client()

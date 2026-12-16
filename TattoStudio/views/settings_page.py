@@ -1,6 +1,8 @@
+from services.ui_styles import get_dropdown_stylesheet
 from pathlib import Path
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QComboBox, QCheckBox, QDialog
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QCheckBox, QDialog
+from widgets.dropdown import DropdownComboBox
 from services.settings_service import get_user_settings, save_user_settings
 from services.ui_service import get_theme
 from widgets.dialogs import ConfirmDialog
@@ -73,7 +75,7 @@ class SettingsPage(QWidget):
 
         self.language_title = QLabel()
 
-        self.language_combo = QComboBox()
+        self.language_combo = DropdownComboBox()
         self.language_combo.addItem("Русский", "ru")
         self.language_combo.addItem("English", "en")
         self.language_combo.setFixedHeight(40)
@@ -89,7 +91,7 @@ class SettingsPage(QWidget):
         appearance_layout.setSpacing(10)
 
         self.theme_label = QLabel()
-        self.theme_combo = QComboBox()
+        self.theme_combo = DropdownComboBox()
         self.theme_combo.addItem("Тёмная", "dark")
         self.theme_combo.addItem("Светлая", "light")
         self.theme_combo.setFixedHeight(40)
@@ -97,7 +99,7 @@ class SettingsPage(QWidget):
         self.theme_combo.setCursor(Qt.PointingHandCursor)
 
         self.font_label = QLabel()
-        self.font_combo = QComboBox()
+        self.font_combo = DropdownComboBox()
         self.font_combo.addItem("Маленький", "small")
         self.font_combo.addItem("Стандартный", "normal")
         self.font_combo.addItem("Большой", "large")
@@ -329,7 +331,7 @@ class SettingsPage(QWidget):
             QPushButton#saveButton:hover {{
                 background-color: {c["BLUE_HOVER"]};
             }}
-        """)
+        """ + get_dropdown_stylesheet(c))
 
         self.title_label.setStyleSheet(
             f"font-size: {sizes['title']}px; font-weight: bold; "

@@ -131,21 +131,66 @@ def get_project_details(project_id):
         }
 
 
+def _paid_total(session, project_id, exclude_id=None):
+    query = select(func.coalesce(func.sum(Payment.amount), 0)).where(Payment.project_id == project_id)
+    if exclude_id is not None:
+        query = query.where(Payment.id != exclude_id)
+    return session.scalar(query)
+
+
+def project_balance(total, received):
+    """Отделяем старые переплаты от суммы, зачтённой в счёт проекта."""
+    total = Decimal(str(total))
+    received = Decimal(str(received))
+    paid = min(received, total)
+    return paid, total - paid, received - paid
+
+
 def get_project_financials(project_id):
-    """Return total, paid and outstanding amount for a project."""
     with Session(engine) as session:
         project = session.get(Project, project_id)
         if project is None:
             raise ValueError("Проект не найден.")
-        paid = session.scalar(
-            select(func.coalesce(func.sum(Payment.amount), 0)).where(
-                Payment.project_id == project_id
-            )
-        ) or 0
-        total = Decimal(str(project.total_price or 0))
-        paid = Decimal(str(paid))
-        return {"total": float(total), "paid": float(paid),
-                "debt": float(total - paid)}
+        total = project.total_price
+        paid, debt, _ = project_balance(total, _paid_total(session, project_id))
+        return {"total": float(total), "paid": float(paid), "debt": float(debt)}
+
+
+def save_payment(project_id, amount, payment_date, payment_method, notes=None, *,
+                 payment_id=None, language="ru"):
+    en = language == "en"
+    try:
+        amount = Decimal(str(amount)).quantize(Decimal("0.01"))
+        if not amount.is_finite() or amount <= 0:
+            raise ValueError
+    except (InvalidOperation, ValueError):
+        raise ValueError("Enter a positive payment amount." if en else "Сумма оплаты должна быть больше нуля.") from None
+
+    with Session(engine) as session:
+        # Изменение стоимости и все платежи блокируют одну строку проекта.
+        project = session.get(Project, project_id, with_for_update=True)
+        if project is None:
+            raise ValueError("Project not found." if en else "Проект не найден.")
+        if payment_id is None:
+            payment = Payment(project_id=project_id)
+        else:
+            payment = session.get(Payment, payment_id, with_for_update=True)
+            if payment is None or payment.project_id != project_id:
+                raise ValueError("Payment not found." if en else "Платёж не найден.")
+
+        limit = project.total_price - _paid_total(session, project_id, payment_id)
+        if limit <= 0:
+            raise ValueError("This project is already paid in full." if en else "Проект уже полностью оплачен.")
+        if amount > limit:
+            maximum = f"{limit:,.2f}".replace(",", " ")
+            raise ValueError(f"Maximum payment is {maximum} RUB." if en else
+                             f"Можно внести не больше {maximum.replace('.', ',')} ₽.")
+        payment.amount = amount
+        payment.payment_date = payment_date
+        payment.payment_method = payment_method
+        payment.notes = notes
+        session.add(payment)
+        session.commit()
 
 
 def get_clients_for_project():
@@ -206,7 +251,8 @@ def update_project(
     tattoo_location,
     tattoo_size,
     total_price,
-    status
+    status,
+    *, language="ru"
 ):
     name = (name or "").strip()
     if not name:
@@ -215,7 +261,7 @@ def update_project(
         raise ValueError("Недопустимый статус проекта.")
     total_price = _money(total_price)
     with Session(engine) as session:
-        project = session.get(Project, project_id)
+        project = session.get(Project, project_id, with_for_update=True)
 
         if project is None:
             raise ValueError("Проект не найден.")
@@ -225,6 +271,15 @@ def update_project(
         if client is None:
             raise ValueError("Выбранный клиент не найден.")
 
+        if project.client.master_id != client.master_id:
+            raise ValueError("Нельзя перенести проект к клиенту другого мастера.")
+        if total_price != project.total_price:
+            received = _paid_total(session, project_id)
+            if total_price < received:
+                minimum = f"{received:,.2f}".replace(",", " ")
+                raise ValueError(f"Project price cannot be less than {minimum} RUB already received."
+                                 if language == "en" else
+                                 f"Уже внесено {minimum.replace('.', ',')} ₽. Стоимость проекта не может быть ниже.")
         project.client_id = client_id
         project.name = name
         project.description = description or None

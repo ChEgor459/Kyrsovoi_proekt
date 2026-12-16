@@ -17,6 +17,12 @@ def migrate():
               WHERE tattoo_sessions.id = numbered.id AND session_number IS NULL"""))
             # Existing clients have no historical creation date. Keep these
             # values NULL; only newly created clients receive datetime.now.
+            conn.execute(text("ALTER TABLE clients ADD COLUMN IF NOT EXISTS master_id INTEGER REFERENCES users(id) ON DELETE RESTRICT"))
+            if not any(fk["constrained_columns"] == ["master_id"] for fk in inspect(conn).get_foreign_keys("clients")):
+                conn.execute(text("ALTER TABLE clients ADD FOREIGN KEY (master_id) REFERENCES users(id) ON DELETE RESTRICT"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_clients_master_id ON clients(master_id)"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS uq_clients_master_phone ON clients(master_id, phone)"))
+            conn.execute(text("ALTER TABLE clients DROP CONSTRAINT IF EXISTS clients_phone_key"))
             conn.execute(text("ALTER TABLE clients ADD COLUMN IF NOT EXISTS created_at TIMESTAMP"))
             conn.execute(text("ALTER TABLE clients ALTER COLUMN created_at SET DEFAULT CURRENT_TIMESTAMP"))
 

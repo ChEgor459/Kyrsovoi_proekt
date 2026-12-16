@@ -1,7 +1,8 @@
 from datetime import date, timedelta
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QFrame, QComboBox, QDateEdit, QScrollArea, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel, QPushButton, QFrame, QScrollArea, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
+from widgets.dropdown import DropdownComboBox, CalendarDateEdit
 from services.statistics_service import get_statistics
 from services.ui_service import get_theme, get_font_scale, tr
 from widgets.dialogs import WarningDialog, ErrorDialog
@@ -86,14 +87,14 @@ class StatisticsPage(StatisticsAppearanceMixin, QWidget):
             tr(self.language, "period_label")
         )
 
-        self.period_combo = QComboBox()
+        self.period_combo = DropdownComboBox()
         self.populate_period_combo()
 
         self.period_combo.currentIndexChanged.connect(
             self.period_changed
         )
 
-        self.start_date = QDateEdit()
+        self.start_date = CalendarDateEdit()
         self.start_date.setCalendarPopup(True)
         self.start_date.setDisplayFormat(
             self.get_date_format()
@@ -102,7 +103,7 @@ class StatisticsPage(StatisticsAppearanceMixin, QWidget):
             QDate.currentDate().addDays(-30)
         )
 
-        self.end_date = QDateEdit()
+        self.end_date = CalendarDateEdit()
         self.end_date.setCalendarPopup(True)
         self.end_date.setDisplayFormat(
             self.get_date_format()

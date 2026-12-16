@@ -155,7 +155,7 @@ class MainWindow(DashboardMixin, QMainWindow):
 
         self.logo.setStyleSheet(
             f"""
-            color: {c['BLUE']};
+            color: {c['LINK']};
             font-size: {s['title']}px;
             font-weight: bold;
             padding: 5px;
@@ -164,7 +164,7 @@ class MainWindow(DashboardMixin, QMainWindow):
 
         self.user_label.setStyleSheet(
             f"""
-            color: {c['BLUE']};
+            color: {c['LINK']};
             font-size: {s['base']}px;
             """
         )
@@ -387,6 +387,14 @@ class MainWindow(DashboardMixin, QMainWindow):
             self.pages[title] = page
             self.stack.addWidget(page)
             del self.page_factories[title]
+        elif title == "Главная":
+            self.load_dashboard_data()
+        elif title == "Проекты":
+            self.pages[title].load_projects()
+        elif title == "Записи":
+            self.pages[title].refresh_data()
+        elif title == "Статистика":
+            self.pages[title].update_statistics()
         self.page_label.setText(self.translate_navigation(title))
         self.stack.setCurrentWidget(self.pages[title])
 

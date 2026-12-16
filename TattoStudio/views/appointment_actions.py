@@ -1,7 +1,5 @@
-from PySide6.QtWidgets import QDialog
-from services.appointment_service import get_appointment_details, add_appointment, update_appointment, move_appointment, cancel_appointment
+from services.appointment_service import get_appointment_details, add_appointment, update_appointment, move_appointment, cancel_appointment, delete_appointment
 from widgets.dialogs import InfoDialog, WarningDialog, ErrorDialog, ConfirmDialog
-from .appointment_helpers import get_appointments_style, get_calendar_locale, get_date_display_format, get_datetime_display_format
 from .appointment_dialogs import AppointmentDialog, MoveAppointmentDialog
 
 class AppointmentActionsMixin:
@@ -12,36 +10,10 @@ class AppointmentActionsMixin:
             settings=self.settings
         )
 
-        if dialog.exec() != QDialog.Accepted:
-            return
-
-        try:
-            add_appointment(**dialog.get_data())
+        dialog.on_save = lambda: add_appointment(**dialog.get_data())
+        if dialog.exec():
             self.refresh_data()
-
-            InfoDialog.show(
-                self.t("success"),
-                (
-                    "Запись успешно добавлена."
-                    if self.language == "ru"
-                    else "Appointment added successfully."
-                ),
-                parent=self,
-                language=self.language,
-                theme=self.theme,
-                font_size=self.font_size
-            )
-
-        except Exception as error:
-            ErrorDialog.show(
-                self.t("error"),
-                str(error),
-                parent=self,
-                language=self.language,
-                theme=self.theme,
-                font_size=self.font_size
-            )
-
+        dialog.deleteLater()
 
     def edit_record(self):
         selected = self.get_selected_appointment()
@@ -76,40 +48,10 @@ class AppointmentActionsMixin:
             settings=self.settings
         )
 
-        if dialog.exec() != QDialog.Accepted:
-            return
-
-        try:
-            update_appointment(
-                appointment_id=selected["id"],
-                **dialog.get_data()
-            )
-
+        dialog.on_save = lambda: update_appointment(selected['id'], **dialog.get_data())
+        if dialog.exec():
             self.refresh_data()
-
-            InfoDialog.show(
-                self.t("success"),
-                (
-                    "Изменения сохранены."
-                    if self.language == "ru"
-                    else "Changes saved."
-                ),
-                parent=self,
-                language=self.language,
-                theme=self.theme,
-                font_size=self.font_size
-            )
-
-        except Exception as error:
-            ErrorDialog.show(
-                self.t("error"),
-                str(error),
-                parent=self,
-                language=self.language,
-                theme=self.theme,
-                font_size=self.font_size
-            )
-
+        dialog.deleteLater()
 
     def move_record(self):
         selected = self.get_selected_appointment()
@@ -123,55 +65,10 @@ class AppointmentActionsMixin:
             settings=self.settings
         )
 
-        if dialog.exec() != QDialog.Accepted:
-            return
-
-        try:
-            success = move_appointment(
-                selected["id"],
-                dialog.get_date()
-            )
-
-            if success:
-                self.refresh_data()
-
-                InfoDialog.show(
-                    self.t("success"),
-                    (
-                        "Запись перенесена."
-                        if self.language == "ru"
-                        else "Appointment rescheduled."
-                    ),
-                    parent=self,
-                    language=self.language,
-                    theme=self.theme,
-                    font_size=self.font_size
-                )
-
-            else:
-                WarningDialog.show(
-                    self.t("warning"),
-                    (
-                        "Не удалось найти выбранную запись."
-                        if self.language == "ru"
-                        else "Could not find appointment."
-                    ),
-                    parent=self,
-                    language=self.language,
-                    theme=self.theme,
-                    font_size=self.font_size
-                )
-
-        except Exception as error:
-            ErrorDialog.show(
-                self.t("error"),
-                str(error),
-                parent=self,
-                language=self.language,
-                theme=self.theme,
-                font_size=self.font_size
-            )
-
+        dialog.on_save = lambda: move_appointment(selected['id'], dialog.get_date())
+        if dialog.exec():
+            self.refresh_data()
+        dialog.deleteLater()
 
     def cancel_record(self):
         selected = self.get_selected_appointment()
@@ -235,6 +132,23 @@ class AppointmentActionsMixin:
                 font_size=self.font_size
             )
 
+
+    def delete_record(self):
+        selected = self.get_selected_appointment()
+        if not selected:
+            return
+        ru = self.language == "ru"
+        options = dict(parent=self, language=self.language, theme=self.theme, font_size=self.font_size)
+        if self.settings.get("confirm_delete", True) and not ConfirmDialog.ask(
+            title=self.t("delete"), message=("Удалить запись из расписания без сохранения истории?"
+                if ru else "Permanently remove this appointment from the schedule?"), is_danger=True, **options):
+            return
+        try:
+            if not delete_appointment(selected["id"]):
+                raise ValueError("Запись не найдена." if ru else "Appointment not found.")
+            self.refresh_data()
+        except Exception as error:
+            ErrorDialog.show(self.t("error"), str(error), **options)
 
     def open_selected_project(self):
         selected = self.get_selected_appointment()

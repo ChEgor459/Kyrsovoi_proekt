@@ -1,6 +1,6 @@
 import bcrypt
 
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from database.connection import engine
 from sqlalchemy.orm import Session
 
@@ -33,7 +33,8 @@ def authenticate(username, password):
         )
 
         if user and verify_password(password, user.password_hash):
-            session.add(AuditLog(user_id=user.id, action="login", description="Успешная авторизация"))
+            # The login event precedes creation of the authenticated UI context.
+            session.execute(insert(AuditLog).values(user_id=user.id, action="login", description="Успешная авторизация"))
             session.commit()
             return {
                 "id": user.id,

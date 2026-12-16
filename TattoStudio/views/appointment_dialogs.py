@@ -1,12 +1,14 @@
 from datetime import datetime
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QComboBox, QCalendarWidget, QDateTimeEdit, QTextEdit, QDialog, QFormLayout, QToolButton
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame, QCalendarWidget, QTextEdit, QDialog, QFormLayout, QToolButton
+from widgets.dropdown import CalendarDateTimeEdit, DropdownComboBox
 from PySide6.QtCore import Qt, QDate, QDateTime
 from services.appointment_service import get_projects_for_appointment
 from services.ui_service import get_theme, get_font_scale, tr
-from widgets.dialogs import WarningDialog
+from widgets.dialogs import FormDialog, WarningDialog
 from .appointment_helpers import get_appointments_style, get_calendar_locale, get_date_display_format, get_datetime_display_format
 
-class CustomDialog(QDialog):
+
+class CustomDialog(FormDialog):
     """Базовое диалоговое окно для записей без системной рамки."""
 
     def __init__(self, title, parent=None, width=480, settings=None):
@@ -240,7 +242,7 @@ class AppointmentDialog(CustomDialog):
         form = QFormLayout()
         form.setSpacing(12)
 
-        self.project_combo = QComboBox()
+        self.project_combo = DropdownComboBox()
         self.project_combo.setCursor(Qt.PointingHandCursor)
 
         for project in self.projects:
@@ -249,7 +251,7 @@ class AppointmentDialog(CustomDialog):
                 project["id"]
             )
 
-        self.date_edit = QDateTimeEdit()
+        self.date_edit = CalendarDateTimeEdit()
         self.date_edit.setCalendarPopup(False)
         self.date_edit.setDisplayFormat(
             get_datetime_display_format(self.language)
@@ -271,7 +273,7 @@ class AppointmentDialog(CustomDialog):
         date_widget = QWidget()
         date_widget.setLayout(date_row)
 
-        self.status_combo = QComboBox()
+        self.status_combo = DropdownComboBox()
         self.status_combo.setCursor(Qt.PointingHandCursor)
 
         statuses = [
@@ -435,7 +437,7 @@ class MoveAppointmentDialog(CustomDialog):
 
         self.add_heading(title_text, sub_text)
 
-        self.date_edit = QDateTimeEdit()
+        self.date_edit = CalendarDateTimeEdit()
         self.date_edit.setCalendarPopup(False)
         self.date_edit.setDisplayFormat(
             get_datetime_display_format(self.language)

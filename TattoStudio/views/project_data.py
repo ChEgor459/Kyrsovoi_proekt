@@ -10,7 +10,7 @@ from models.session import TattooSession
 from models.sketch import Sketch
 from models.photo import Photo
 from models.payment import Payment
-from services.project_service import get_project_details
+from services.project_service import get_project_details, project_balance
 from widgets.dialogs import WarningDialog, ErrorDialog
 from .project_helpers import (PROJECT_STATUSES, APPOINTMENT_STATUSES, PAYMENT_METHODS, SESSION_STATUSES, translate_value, format_money, get_date_format, format_date, get_card_dialog_style)
 
@@ -78,6 +78,7 @@ class ProjectDataMixin:
         for row_index, row_data in enumerate(rows):
             for col_index, cell_value in enumerate(row_data):
                 item = QTableWidgetItem(str(cell_value))
+                item.setToolTip(str(cell_value))
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignVCenter
                     | Qt.AlignmentFlag.AlignLeft
@@ -201,10 +202,7 @@ class ProjectDataMixin:
                 )
             ).all()
 
-            paid = sum(
-                float(item.amount or 0)
-                for item in payments
-            )
+            received = sum(item.amount for item in payments)
 
             payment_rows = [
                 [
@@ -260,13 +258,21 @@ class ProjectDataMixin:
             )
             self.update_gallery("photos", photos)
 
-        total = float(self.project.get("total_price") or 0)
-        # Keep the displayed balance identical to the financial rule D = S − P.
-        debt = round(total - paid, 2)
+        total = self.project["total_price"]
+        paid, debt, excess = project_balance(total, received)
+        self.add_payment_button.setEnabled(debt > 0)
+        full = "Проект полностью оплачен" if self.language == "ru" else "Paid in full"
+        self.add_payment_button.setToolTip(full if debt == 0 else "")
+        self.overpayment.setVisible(excess > 0)
+        if excess > 0:
+            caption = "Переплата" if self.language == "ru" else "Overpayment"
+            self.overpayment.setText(f"{caption}: {format_money(excess, self.language)}")
 
         paid_str = format_money(paid, self.language)
         debt_str = format_money(debt, self.language)
 
+        for label, amount in zip(self.finance, (total, paid, debt)):
+            label.setText(format_money(amount, self.language))
         self.payment_summary.setText(
             self.t(
                 "project_card_paid_summary",
@@ -305,7 +311,7 @@ class ProjectDataMixin:
         with Session(engine) as session:
             record = session.get(model, record_id)
 
-            if record is None:
+            if record is None or record.project_id != self.project_id:
                 return None
 
             if key == "appointments":

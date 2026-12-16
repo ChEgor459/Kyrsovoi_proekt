@@ -12,6 +12,7 @@ from database.connection import engine
 from database.base import Base
 from models.audit_log import AuditLog
 from models.backup import Backup
+from models.client import Client
 from models.user import User
 from services.storage_service import data_directory
 
@@ -128,6 +129,20 @@ def delete_backup(user_id, backup_id):
     return True
 
 
+def _client_owners(session):
+    return session.execute(select(Client.id, Client.full_name, Client.phone, User.id, User.username)
+                           .join(User, Client.master_id == User.id)).all()
+
+
+def _restore_owners(conn, owners):
+    # Older snapshots lack master_id. Never guess based on a reused numeric ID.
+    for cid, name, phone, uid, login in owners:
+        same_user = select(User.id).where(User.id == uid, User.username == login).exists()
+        conn.execute(Client.__table__.update().where(
+            Client.id == cid, Client.full_name == name, Client.phone == phone,
+            Client.master_id.is_(None), same_user).values(master_id=uid))
+
+
 def _restore_json_backup(user_id, backup_id):
     _require_backup_access()
     from decimal import Decimal
@@ -144,6 +159,9 @@ def _restore_json_backup(user_id, backup_id):
         raise ValueError("Резервная копия содержит неполную или несовместимую схему")
     if not any(r["id"] == user_id for r in payload["users"]):
         raise ValueError("Текущая учетная запись отсутствует в копии")
+    legacy = any("master_id" not in row for row in payload["clients"])
+    for row in payload["clients"]:
+        row.setdefault("master_id", None)
     for table in tables:
         rows = payload[table.name]
         if not isinstance(rows, list): raise ValueError("Некорректный формат копии")
@@ -166,12 +184,14 @@ def _restore_json_backup(user_id, backup_id):
             shutil.copy2(source, target)
             row["file_path"] = str(target)
     with engine.begin() as conn:
+        owners = _client_owners(conn) if legacy else []
         conn.execute(Backup.__table__.update().values(user_id=None))
         for table in reversed(tables): conn.execute(table.delete())
         for table in tables:
             if payload[table.name]: conn.execute(table.insert(), payload[table.name])
             if engine.dialect.name == "postgresql" and "id" in table.c:
                 conn.execute(text("SELECT setval(pg_get_serial_sequence(:name, 'id'), COALESCE((SELECT MAX(id) FROM " + table.name + "), 1), EXISTS(SELECT 1 FROM " + table.name + "))"), {"name": table.name})
+        _restore_owners(conn, owners)
     log_action(user_id, "backup_restore", str(backup_id))
 
 
@@ -182,6 +202,7 @@ def restore_backup(user_id, backup_id):
         backup = session.get(Backup, backup_id)
         if not backup: raise FileNotFoundError("Резервная копия не найдена")
         path = Path(backup.file_path).resolve()
+        owners = _client_owners(session)
         registry = [dict(row) for row in session.execute(Backup.__table__.select()).mappings()]
     if path.parent != BACKUP_DIR.resolve(): raise ValueError("Недопустимый путь резервной копии")
     if path.suffix == ".json":
@@ -200,9 +221,18 @@ def restore_backup(user_id, backup_id):
             destination = restored / filename
             shutil.copy2(source, destination)
             image_updates.append((table_name, item["id"], str(destination)))
+    from database.migrate import migrate
     engine.dispose()
-    _run_postgres_tool("pg_restore", "--clean", "--if-exists", "--single-transaction", str(path))
+    # Old dumps drop users before clients and do not know about the new FK.
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE clients DROP CONSTRAINT IF EXISTS clients_master_id_fkey"))
+    try:
+        _run_postgres_tool("pg_restore", "--clean", "--if-exists", "--single-transaction", str(path))
+    finally:
+        migrate()
     with engine.begin() as connection:
+        if connection.scalar(select(Client.id).where(Client.master_id.is_(None)).limit(1)):
+            _restore_owners(connection, owners)
         for table_name, identifier, filename in image_updates:
             table = Base.metadata.tables[table_name]
             connection.execute(table.update().where(table.c.id == identifier).values(file_path=filename))

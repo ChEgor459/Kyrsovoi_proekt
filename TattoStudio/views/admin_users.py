@@ -1,106 +1,78 @@
 from PySide6.QtWidgets import QDialog
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from database.connection import engine
 from models.user import User, Role
 from services.auth_service import hash_password
 from services.authorization_service import require_permission
-from models.audit_log import AuditLog
 from .admin_dialogs import UserDialog
 from widgets.confirmation_dialogs import AdminConfirmDialog
 
 class AdminUsersMixin:
 
     def add_user(self):
+        self._user_form()
+
+    def edit_user(self):
+        selected = self.get_selected_user()
+        if selected:
+            self._user_form(selected)
+
+    def _user_form(self, selected=None):
+        self.load_roles()
         if not self.roles:
-            self.load_roles()
-
-        if not self.roles:
-            self.show_error(
-                self.text("Ошибка", "Error"),
-                self.text(
-                    "В базе данных нет доступных ролей.",
-                    "There are no roles in the database."
-                )
-            )
+            self.show_error(self.text("Ошибка", "Error"), self.text("Нет доступных ролей.", "No roles available."))
             return
-
-        dialog = UserDialog(
-            roles=self.roles,
-            language=self.language,
-            colors=self.colors,
-            font_size=self.settings.get("font_size", "normal"),
-            parent=self
-        )
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        data = dialog.get_data()
-
-
-        if not data["username"] or not data["full_name"] or not data["password"]:
-            self.show_error(
-                self.text("Ошибка", "Error"),
-                self.text(
-                    "Заполните логин, ФИО и пароль.",
-                    "Enter username, full name and password."
-                )
-            )
-            return
-
-        if len(data["password"]) < 6:
-            self.show_error(
-                self.text("Ошибка", "Error"),
-                self.text(
-                    "Пароль должен содержать не менее 6 символов.",
-                    "Password must contain at least 6 characters."
-                )
-            )
-            return
-
-        try:
-            with Session(engine) as session:
-                existing = session.scalar(
-                    select(User).where(
-                        User.username == data["username"]
-                    )
-                )
-
-                if existing:
-                    self.show_error(
-                        self.text("Ошибка", "Error"),
-                        self.text(
-                            "Пользователь с таким логином уже существует.",
-                            "A user with this username already exists."
-                        )
-                    )
-                    return
-
-                new_user = User(
-                    username=data["username"],
-                    full_name=data["full_name"],
-                    password_hash=hash_password(data["password"]),
-                    role_id=data["role_id"],
-                    is_active=data["is_active"]
-                )
-
-                session.add(new_user)
-                session.commit()
-
+        dialog = UserDialog(self.roles, self.language, self.colors, self.settings.get("font_size", "normal"),
+                            selected, self, on_save=self._save_user)
+        if dialog.exec() == QDialog.Accepted:
+            self.search_input.clear()
             self.load_users()
+            for row in range(self.users_table.rowCount()):
+                if self.users_table.item(row, 0).text() == dialog.username_input.text().strip():
+                    self.users_table.selectRow(row)
+                    self.users_table.scrollToItem(self.users_table.item(row, 0))
+                    break
+        dialog.deleteLater()
 
-            self.show_info(
-                self.text("Готово", "Done"),
-                self.text(
-                    "Пользователь успешно создан.",
-                    "User created successfully."
-                )
-            )
-
-        except Exception as error:
-            self.show_error(self.text("Ошибка", "Error"), str(error))
-
+    def _save_user(self, dialog, data):
+        uid = dialog.user_data["id"] if dialog.is_edit else None
+        try:
+            require_permission(self.user, "users.manage")
+            with Session(engine) as session:
+                duplicate = session.scalar(select(User.id).where(User.username == data["username"]))
+                if duplicate is not None and duplicate != uid:
+                    return dialog.set_error(self.text("Этот логин уже занят.", "Username already in use."),
+                                            dialog.username_input)
+                user = session.get(User, uid) if uid else User()
+                if not user:
+                    return dialog.set_error(self.text("Пользователь не найден.", "User not found."))
+                role = session.get(Role, data["role_id"])
+                if not role:
+                    return dialog.set_error(self.text("Выберите доступную роль.", "Choose an available role."),
+                                            dialog.role_combo)
+                if uid == self.user["id"]:
+                    if not data["is_active"]:
+                        return dialog.set_error(self.text("Нельзя заблокировать себя.", "You cannot block yourself."),
+                                                dialog.active_checkbox)
+                    if role.id != user.role_id and role.name != "Администратор":
+                        return dialog.set_error(self.text("Нельзя снять с себя права администратора.",
+                                                          "You cannot remove your own administrator role."), dialog.role_combo)
+                user.username = data["username"]
+                user.full_name = data["full_name"]
+                user.role_id = role.id
+                user.is_active = data["is_active"]
+                if data["password"]:
+                    user.password_hash = hash_password(data["password"])
+                session.add(user)
+                session.commit()
+            return True
+        except PermissionError:
+            return dialog.set_error(self.text("Нет прав на изменение пользователей.", "User management is not allowed."))
+        except SQLAlchemyError:
+            return dialog.set_error(self.text("Не удалось сохранить данные. Проверьте подключение и повторите попытку.",
+                                              "Could not save. Check the connection and try again."))
 
     def delete_user(self):
         selected = self.get_selected_user()
@@ -120,117 +92,14 @@ class AdminUsersMixin:
             with Session(engine) as session:
                 user = session.get(User, selected["id"])
                 if not user: return
+                from models.client import Client
+                if session.scalar(select(Client.id).where(Client.master_id == user.id).limit(1)):
+                    raise ValueError(self.text("У мастера есть клиенты. Чтобы сохранить историю, заблокируйте учётную запись.",
+                                               "This artist has clients. Block the account to keep their history."))
                 session.execute(update(AuditLog).where(AuditLog.user_id == user.id).values(user_id=None))
                 session.execute(update(Backup).where(Backup.user_id == user.id).values(user_id=None))
                 session.delete(user); session.commit()
             self.load_users()
-        except Exception as error:
-            self.show_error(self.text("Ошибка", "Error"), str(error))
-
-
-    def edit_user(self):
-        user_data = self.get_selected_user()
-
-        if not user_data:
-            self.show_error(
-                self.text("Внимание", "Attention"),
-                self.text(
-                    "Сначала выберите пользователя.",
-                    "Select a user first."
-                )
-            )
-            return
-
-        dialog = UserDialog(
-            roles=self.roles,
-            language=self.language,
-            colors=self.colors,
-            font_size=self.settings.get("font_size", "normal"),
-            user_data=user_data,
-            parent=self
-        )
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        data = dialog.get_data()
-
-        if user_data["id"] == self.user["id"] and not data["is_active"]:
-            self.show_error(self.text("Недоступно", "Unavailable"), self.text("Нельзя деактивировать собственную учетную запись.", "You cannot deactivate your own account.")); return
-        if user_data["id"] == self.user["id"] and data["role_id"] != user_data["role_id"]:
-            with Session(engine) as check_session:
-                target_role = check_session.get(Role, data["role_id"])
-            if target_role and target_role.name != "Администратор":
-                self.show_error(self.text("Недоступно", "Unavailable"), self.text("Нельзя снять роль администратора у собственной учетной записи.", "You cannot remove administrator role from your own account.")); return
-
-        if not data["username"] or not data["full_name"]:
-            self.show_error(
-                self.text("Ошибка", "Error"),
-                self.text(
-                    "Логин и ФИО не могут быть пустыми.",
-                    "Username and full name cannot be empty."
-                )
-            )
-            return
-
-        if data["password"] and len(data["password"]) < 6:
-            self.show_error(
-                self.text("Ошибка", "Error"),
-                self.text(
-                    "Пароль должен содержать не менее 6 символов.",
-                    "Password must contain at least 6 characters."
-                )
-            )
-            return
-
-        try:
-            with Session(engine) as session:
-                existing = session.scalar(
-                    select(User).where(
-                        User.username == data["username"],
-                        User.id != user_data["id"]
-                    )
-                )
-
-                if existing:
-                    self.show_error(
-                        self.text("Ошибка", "Error"),
-                        self.text(
-                            "Этот логин уже занят.",
-                            "This username is already taken."
-                        )
-                    )
-                    return
-
-                user = session.get(User, user_data["id"])
-
-                if not user:
-                    self.show_error(
-                        self.text("Ошибка", "Error"),
-                        self.text("Пользователь не найден.", "User not found.")
-                    )
-                    return
-
-                user.username = data["username"]
-                user.full_name = data["full_name"]
-                user.role_id = data["role_id"]
-                user.is_active = data["is_active"]
-
-                if data["password"]:
-                    user.password_hash = hash_password(data["password"])
-
-                session.commit()
-
-            self.load_users()
-
-            self.show_info(
-                self.text("Готово", "Done"),
-                self.text(
-                    "Данные пользователя обновлены.",
-                    "User information updated."
-                )
-            )
-
         except Exception as error:
             self.show_error(self.text("Ошибка", "Error"), str(error))
 

@@ -2,7 +2,27 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QTextEdit
 from services.ui_service import tr
 from .base_dialog import BaseDialog
-from .file_dialog import FileSelectDialog
+
+class FormDialog(QDialog):
+    """Keep the editor open with its original values if saving fails."""
+    on_save = None
+
+    def accept(self):
+        if self.on_save is not None:
+            ru = self.language == "ru"
+            try:
+                if self.on_save() is False:
+                    raise ValueError("Запись больше недоступна." if ru else "Record no longer available.")
+            except Exception as error:
+                message = str(error) if isinstance(error, (ValueError, PermissionError)) else (
+                    "Проверьте данные и подключение к базе. Повторите попытку." if ru
+                    else "Check your data and database connection, then try again.")
+                ErrorDialog.show("Не удалось сохранить" if ru else "Could not save", message,
+                                 parent=self, language=self.language, theme=self.settings.get("theme", "dark"),
+                                 font_size=self.font_size)
+                return
+        super().accept()
+
 
 class InfoDialog(BaseDialog):
     """Информационное окно для уведомлений и успешных действий."""

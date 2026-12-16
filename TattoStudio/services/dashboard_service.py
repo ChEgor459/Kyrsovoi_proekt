@@ -52,6 +52,7 @@ def get_dashboard_data():
 
         recent_projects = session.scalars(
             select(Project)
+            .where(Project.status.notin_(["Завершён", "Отменён", "Завершен", "Отменен"]))
             .options(joinedload(Project.client))
             .order_by(Project.created_at.desc())
             .limit(5)

@@ -1,3 +1,4 @@
+from services.ui_styles import get_dropdown_stylesheet
 from datetime import datetime
 
 
@@ -59,7 +60,7 @@ def format_money(value, language="ru"):
     if language == "en":
         return f"{formatted} RUB"
 
-    return f"{formatted} ₽"
+    return formatted.replace(".", ",") + " ₽"
 
 
 def get_date_format(language="ru", include_time=True):
@@ -246,4 +247,4 @@ def get_card_dialog_style(c, s):
         QScrollBar::handle:vertical:hover {{
             background: {c["BLUE"]};
         }}
-    """
+    """ + get_dropdown_stylesheet(c)

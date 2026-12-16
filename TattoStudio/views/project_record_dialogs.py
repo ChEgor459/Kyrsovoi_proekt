@@ -1,12 +1,15 @@
 import os
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QFrame, QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox, QSpinBox, QDateTimeEdit, QScrollArea
+from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QFormLayout, QLabel, QPushButton, QFrame, QLineEdit, QTextEdit, QDoubleSpinBox, QSpinBox, QScrollArea
+from widgets.dropdown import DropdownComboBox, CalendarDateTimeEdit
 from PySide6.QtCore import Qt, QDateTime
 from PySide6.QtGui import QPixmap, QImageReader
 from services.ui_service import get_theme, get_font_scale, tr
-from widgets.dialogs import WarningDialog, FileSelectDialog
+from widgets.dialogs import FormDialog, WarningDialog
+from widgets.file_dialog import choose_image
 from .project_helpers import (PROJECT_STATUSES, APPOINTMENT_STATUSES, PAYMENT_METHODS, SESSION_STATUSES, translate_value, format_money, get_date_format, format_date, get_card_dialog_style)
 
-class RecordDialog(QDialog):
+
+class RecordDialog(FormDialog):
 
     def __init__(
         self,
@@ -130,7 +133,7 @@ class RecordDialog(QDialog):
         record = self.record
 
         if self.record_type == "appointment":
-            self.fields["date"] = QDateTimeEdit()
+            self.fields["date"] = CalendarDateTimeEdit()
             self.fields["date"].setCalendarPopup(True)
             self.fields["date"].setDisplayFormat(
                 get_date_format(self.language, True)
@@ -141,7 +144,7 @@ class RecordDialog(QDialog):
                 )
             )
 
-            self.fields["status"] = QComboBox()
+            self.fields["status"] = DropdownComboBox()
             self.fields["status"].setCursor(Qt.PointingHandCursor)
 
             self.add_translated_combo_items(
@@ -212,8 +215,7 @@ class RecordDialog(QDialog):
             )
 
             if record:
-                self.file_path = record.file_path or ""
-                self.fields["file"].setText(self.file_path)
+                self.set_file_path(record.file_path or "")
                 self.fields["description"].setPlainText(
                     record.description or ""
                 )
@@ -227,11 +229,11 @@ class RecordDialog(QDialog):
             self.fields["number"].setValue(
                 int(record.session_number or 1) if record else 1
             )
-            self.fields["status"] = QComboBox()
+            self.fields["status"] = DropdownComboBox()
             self.add_translated_combo_items(
                 self.fields["status"], list(SESSION_STATUSES), SESSION_STATUSES
             )
-            self.fields["date"] = QDateTimeEdit()
+            self.fields["date"] = CalendarDateTimeEdit()
             self.fields["date"].setCalendarPopup(True)
             self.fields["date"].setDisplayFormat(
                 get_date_format(self.language, True)
@@ -277,7 +279,7 @@ class RecordDialog(QDialog):
                 self.fields["price"]
             )
             form.addRow(
-                self.t("project_desc_label"),
+                "Выполненная работа" if self.language == "ru" else "Work performed",
                 self.fields["notes"]
             )
 
@@ -303,7 +305,7 @@ class RecordDialog(QDialog):
                 " RUB" if self.language == "en" else " ₽"
             )
 
-            self.fields["date"] = QDateTimeEdit()
+            self.fields["date"] = CalendarDateTimeEdit()
             self.fields["date"].setCalendarPopup(True)
             self.fields["date"].setDisplayFormat(
                 get_date_format(self.language, True)
@@ -314,7 +316,7 @@ class RecordDialog(QDialog):
                 )
             )
 
-            self.fields["method"] = QComboBox()
+            self.fields["method"] = DropdownComboBox()
             self.fields["method"].setCursor(Qt.PointingHandCursor)
 
             self.add_translated_combo_items(
@@ -357,19 +359,15 @@ class RecordDialog(QDialog):
                 self.fields["notes"].setPlainText(record.notes or "")
 
     def choose_file(self):
-        path, _ = FileSelectDialog.get_open_file_name(
-            parent=self,
-            title=self.t("file_dialog_title"),
-            initial_dir="",
-            filter_pattern="images",
-            language=self.language,
-            theme=self.theme,
-            font_size=self.font_size
-        )
-
+        path = choose_image(self, self.language, self.file_path)
         if path:
-            self.file_path = path
-            self.fields["file"].setText(path)
+            self.set_file_path(path)
+
+    def set_file_path(self, path):
+        self.file_path = path
+        field = self.fields["file"]
+        field.setText(os.path.normpath(path) if path else "")
+        field.setToolTip(field.text())
 
     def get_data(self):
         data = {}

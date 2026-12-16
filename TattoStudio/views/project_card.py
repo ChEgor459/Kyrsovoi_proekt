@@ -9,7 +9,7 @@ from models.session import TattooSession
 from models.sketch import Sketch
 from models.photo import Photo
 from models.payment import Payment
-from services.project_service import store_media_file
+from services.project_service import save_payment, store_media_file
 from services.ui_service import get_theme, get_font_scale, tr
 from widgets.dialogs import WarningDialog, ErrorDialog, ConfirmDialog
 from .project_helpers import (PROJECT_STATUSES, APPOINTMENT_STATUSES, PAYMENT_METHODS, SESSION_STATUSES, translate_value, format_money, get_date_format, format_date, get_card_dialog_style)
@@ -100,7 +100,7 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
         close_btn.setCursor(Qt.PointingHandCursor)
         close_btn.setStyleSheet(
             f"border: none; background: transparent; "
-            f"font-size: 19px; color: {c['MUTED']};"
+            f"padding: 0; font-size: 19px; color: {c['MUTED']};"
         )
         close_btn.clicked.connect(self.close)
         header.addWidget(close_btn)
@@ -165,17 +165,13 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
         )
         info_layout.addWidget(self.description)
 
-        info_buttons = QHBoxLayout()
-        info_buttons.addStretch()
-
         self.edit_project_button = QPushButton(self.t("edit"))
         self.edit_project_button.setObjectName("primary")
         self.edit_project_button.setCursor(Qt.PointingHandCursor)
         self.edit_project_button.clicked.connect(self.edit_project)
         self.edit_project_button.setVisible(self.can("projects.write"))
 
-        info_buttons.addWidget(self.edit_project_button)
-        info_layout.addLayout(info_buttons)
+        header.insertWidget(header.count() - 1, self.edit_project_button)
 
         main.addWidget(self.info_panel)
 
@@ -209,7 +205,7 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
                     self.t("col_date_time"),
                     self.t("session_duration_label"),
                     self.t("col_cost"),
-                    self.t("project_desc_label")
+                    "Выполненная работа" if self.language == "ru" else "Work performed"
                 ],
                 TattooSession
             ),
@@ -236,9 +232,11 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
 
         self.tables = {}
         self.galleries = {}
+        self.gallery_scrolls = {}
         self.gallery_nav = {}
         self.gallery_records = {}
         self.gallery_pages = {}
+        self.finance = []
 
         for key, config in self.tab_config.items():
             tab = QWidget()
@@ -249,7 +247,7 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
 
             table = QTableWidget()
             table.setColumnCount(len(config[1]))
-            table.setHorizontalHeaderLabels(config[1])
+            table.setHorizontalHeaderLabels([caption.rstrip(":") for caption in config[1]])
             table.horizontalHeader().setSectionResizeMode(
                 QHeaderView.ResizeMode.Stretch
             )
@@ -270,21 +268,43 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
                 lambda row, column, k=key: self.open_file(k, row)
             )
 
-            tab_layout.addWidget(table)
+            if key == "payments":
+                money = QHBoxLayout()
+                labels = (("Стоимость проекта", "Project total"), ("Оплачено", "Paid"), ("Задолженность", "Balance"))
+                for pair in labels:
+                    frame = QFrame()
+                    frame.setObjectName("section")
+                    box = QVBoxLayout(frame)
+                    box.setContentsMargins(12, 6, 12, 6)
+                    value = QLabel()
+                    value.setStyleSheet(f"font-size: {s['h2']}px; font-weight: bold;")
+                    self.finance.append(value)
+                    box.addWidget(QLabel(pair[self.language == "en"]))
+                    box.addWidget(value)
+                    money.addWidget(frame, 1)
+                tab_layout.addLayout(money)
+            tab_layout.addWidget(table, 1)
 
             if key in ("sketches", "photos"):
                 gallery = QHBoxLayout()
+                gallery.setContentsMargins(0, 0, 0, 0)
                 gallery.setSpacing(8)
                 gallery_widget = QWidget()
+                gallery_widget.setObjectName("galleryContent")
                 gallery_widget.setLayout(gallery)
                 gallery_scroll = QScrollArea()
                 gallery_scroll.setWidgetResizable(True)
                 gallery_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
                 gallery_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-                gallery_scroll.setFixedHeight(100)
+                gallery_scroll.setStyleSheet(
+                    "QScrollArea, QWidget#galleryContent, QWidget#qt_scrollarea_viewport { background: transparent; border: none; }"
+                )
+                gallery_scroll.setFixedHeight(96)
+                gallery_scroll.hide()
                 gallery_scroll.setWidget(gallery_widget)
                 tab_layout.addWidget(gallery_scroll)
                 self.galleries[key] = gallery
+                self.gallery_scrolls[key] = gallery_scroll
                 self.gallery_records[key] = []
                 self.gallery_pages[key] = 0
                 prev_gallery = QPushButton("‹")
@@ -296,6 +316,8 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
             buttons = QHBoxLayout()
 
             add_button = QPushButton(self.t("add"))
+            if key == "payments":
+                self.add_payment_button = add_button
             add_button.setObjectName("primary")
             add_button.setCursor(Qt.PointingHandCursor)
             add_button.clicked.connect(
@@ -353,6 +375,7 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
             self.tables[key] = table
             self.tabs.addTab(tab, config[0])
 
+        self.tabs.setCurrentWidget(self.tables["sessions"].parentWidget())
         main.addWidget(self.tabs, 1)
 
         # Нижняя панель
@@ -365,6 +388,10 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
         )
 
         footer.addWidget(self.payment_summary)
+        self.overpayment = QLabel()
+        self.overpayment.setStyleSheet(f"color: {c['RED']}; font-weight: bold;")
+        self.overpayment.hide()
+        footer.addWidget(self.overpayment)
         footer.addStretch()
 
         back_button = QPushButton(self.t("back"))
@@ -374,6 +401,8 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
 
         footer.addWidget(back_button)
         main.addLayout(footer)
+        self.tabs.currentChanged.connect(lambda index: self.payment_summary.setVisible(
+            self.tabs.widget(index) is not self.tables["payments"].parentWidget()))
 
 
     def mouse_press(self, event):
@@ -411,59 +440,7 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
 
 
     def add_record(self, key):
-        types = {
-            "appointments": "appointment",
-            "sketches": "sketch",
-            "sessions": "session",
-            "payments": "payment",
-            "photos": "photo"
-        }
-
-        dialog = RecordDialog(
-            types[key],
-            parent=self,
-            settings=self.settings
-        )
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        data = dialog.data
-
-        if data is None:
-            return
-
-        try:
-            model = self.tab_config[key][2]
-
-            # Media is copied into the project-owned data directory so links
-            # remain valid when the original file is moved or deleted.
-            if key in ("sketches", "photos"):
-                media_type = "sketch" if key == "sketches" else "photo"
-                data["file_path"] = store_media_file(
-                    self.project_id, data.get("file_path"), media_type
-                )
-
-            with Session(engine) as session:
-                record = model(
-                    project_id=self.project_id,
-                    **data
-                )
-                session.add(record)
-                session.commit()
-
-            self.load_project()
-
-        except Exception as error:
-            ErrorDialog.show(
-                self.t("error"),
-                str(error),
-                parent=self,
-                language=self.language,
-                theme=self.theme,
-                font_size=self.font_size
-            )
-
+        self._record_form(key)
 
     def edit_record(self, key):
         record_id = self.get_selected_record_id(key)
@@ -485,65 +462,41 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
             self.load_related_data()
             return
 
-        types = {
-            "appointments": "appointment",
-            "sketches": "sketch",
-            "sessions": "session",
-            "payments": "payment",
-            "photos": "photo"
-        }
+        self._record_form(key, record)
 
-        dialog = RecordDialog(
-            types[key],
-            record,
-            self,
-            settings=self.settings
-        )
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        data = dialog.data
-
-        if data is None:
-            return
-
-        try:
-            model = self.tab_config[key][2]
-
-            with Session(engine) as session:
-                saved_record = session.get(model, record_id)
-
-                if saved_record is None:
-                    raise ValueError(
-                        self.t("load_error", error="Record not found")
-                    )
-
-                old_media_path = str(getattr(saved_record, "file_path", "") or "")
-                selected_media_path = str(data.get("file_path") or "")
-                if key in ("sketches", "photos") and selected_media_path != old_media_path:
-                    media_type = "sketch" if key == "sketches" else "photo"
-                    data["file_path"] = store_media_file(
-                        self.project_id, selected_media_path, media_type
-                    )
-
-                for field, value in data.items():
-                    setattr(saved_record, field, value)
-
-                session.commit()
-
+    def _record_form(self, key, record=None):
+        kind = {"appointments": "appointment", "sketches": "sketch", "sessions": "session",
+                "payments": "payment", "photos": "photo"}[key]
+        dialog = RecordDialog(kind, record, self, settings=self.settings)
+        if key == "sessions" and not record:
+            table = self.tables[key]
+            numbers = [table.item(row, 0).text() for row in range(table.rowCount())]
+            dialog.fields["number"].setValue(1 + max((int(n) for n in numbers if n.isdigit()), default=0))
+        dialog.on_save = lambda: self._save_record(key, kind, dict(dialog.data), record)
+        if dialog.exec():
             self.load_project()
+        dialog.deleteLater()
 
-        except Exception as error:
-            ErrorDialog.show(
-                self.t("error"),
-                str(error),
-                parent=self,
-                language=self.language,
-                theme=self.theme,
-                font_size=self.font_size
-            )
-
+    def _save_record(self, key, kind, data, original):
+        if key == "payments":
+            return save_payment(self.project_id, **data, payment_id=original.id if original else None,
+                                language=self.language)
+        from models.project import Project
+        from services.security_context import require_current_permission
+        model = self.tab_config[key][2]
+        with Session(engine) as session:
+            if session.get(Project, self.project_id) is None:
+                return False
+            record = session.get(model, original.id) if original else model(project_id=self.project_id)
+            if not record or record.project_id != self.project_id:
+                return False
+            if key in ("sketches", "photos") and data["file_path"] != record.file_path:
+                require_current_permission("media.write")
+                data["file_path"] = store_media_file(self.project_id, data["file_path"], kind)
+            for field, value in data.items():
+                setattr(record, field, value)
+            session.add(record)
+            session.commit()
 
     def delete_record(self, key):
         record_id = self.get_selected_record_id(key)
@@ -571,7 +524,7 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
             with Session(engine) as session:
                 saved_record = session.get(model, record_id)
 
-                if saved_record is None:
+                if saved_record is None or saved_record.project_id != self.project_id:
                     raise ValueError("Record not found")
 
                 session.delete(saved_record)
@@ -653,6 +606,7 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
         # декодировало гигабайты фотографий сразу; полный файл доступен через
         # кнопку «Открыть».
         start = self.gallery_pages.get(key, 0) * 12
+        rows_by_id = {record_id: row for row, record_id in enumerate(self.record_ids[key])}
         for record in self.gallery_records[key][start:start + 12]:
             path = str(getattr(record, "file_path", "") or "")
             if not path or not os.path.isfile(path):
@@ -662,7 +616,13 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
             thumb.setAlignment(Qt.AlignmentFlag.AlignCenter)
             thumb.setToolTip(os.path.basename(path))
             reader = QImageReader(path)
-            reader.setScaledSize(thumb.size())
+            reader.setAutoTransform(True)
+            reader.setScaledSize(reader.size().scaled(thumb.size(), Qt.KeepAspectRatio))
+            row = rows_by_id.get(record.id)
+            if row is not None:
+                thumb.setCursor(Qt.PointingHandCursor)
+                thumb.mousePressEvent = lambda event, row=row: self.tables[key].selectRow(row)
+                thumb.mouseDoubleClickEvent = lambda event, row=row: self.open_file(key, row)
             pixmap = QPixmap.fromImage(reader.read())
             if not pixmap.isNull():
                 thumb.setPixmap(pixmap.scaled(
@@ -674,9 +634,12 @@ class ProjectCardDialog(ProjectDataMixin, QDialog):
                     f"border: 1px solid {self.colors['BORDER']};"
                 )
                 gallery.addWidget(thumb)
+        self.gallery_scrolls[key].setVisible(gallery.count() > 0)
         gallery.addStretch()
         if key in getattr(self, "gallery_nav", {}):
             prev, nxt = self.gallery_nav[key]
+            prev.setVisible(len(records) > 12)
+            nxt.setVisible(len(records) > 12)
             prev.setEnabled(start > 0)
             nxt.setEnabled(start + 12 < len(self.gallery_records[key]))
 

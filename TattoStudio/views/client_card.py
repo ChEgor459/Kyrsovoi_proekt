@@ -1,11 +1,12 @@
 from PySide6.QtWidgets import (
-    QDialog, QWidget, QVBoxLayout, QHBoxLayout,
+    QDialog, QTabWidget, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFrame, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView
 )
 from PySide6.QtCore import Qt, Signal, QPoint
 
 from services.client_service import get_client_details
+from .project_helpers import APPOINTMENT_STATUSES, translate_value, format_money, format_date
 from services.ui_service import get_theme, get_font_scale, tr
 
 
@@ -150,14 +151,25 @@ class ClientCardDialog(QDialog):
 
         self.projects_title = QLabel()
         self.projects_title.setObjectName("sectionTitle")
-        projects_layout.addWidget(self.projects_title)
+        projects_header = QHBoxLayout()
+        projects_header.addWidget(self.projects_title)
+        projects_header.addStretch()
+        self.add_project_button = QPushButton()
+        self.add_project_button.setCursor(Qt.PointingHandCursor)
+        from services.security_context import current_user
+        active = current_user.get()
+        self.add_project_button.setVisible(not active or "projects.write" in active.get("permissions", ()))
+        self.add_project_button.clicked.connect(self.add_project)
+        projects_header.addWidget(self.add_project_button)
+        projects_layout.addLayout(projects_header)
 
         self.projects_table = self.create_table(3)
         self.projects_table.doubleClicked.connect(self.open_selected_project)
-        self.projects_table.setMaximumHeight(180)
+        self.add_project_button.setObjectName("editButton")
         projects_layout.addWidget(self.projects_table)
 
-        main_layout.addWidget(self.projects_section)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.projects_section, self.t("projects"))
 
         # 3. История записей
         self.appointments_section = QFrame()
@@ -174,7 +186,12 @@ class ClientCardDialog(QDialog):
         self.appointments_table = self.create_table(4)
         appointments_layout.addWidget(self.appointments_table, 1)
 
-        main_layout.addWidget(self.appointments_section, 1)
+        self.tabs.addTab(self.appointments_section, self.t("appointments"))
+        self.history_table = self.create_table(4)
+        self.tabs.addTab(self.history_table, "История работы" if self.language == "ru" else "Work history")
+        for table in (self.appointments_table, self.history_table):
+            table.doubleClicked.connect(self.open_selected_project)
+        main_layout.addWidget(self.tabs, 1)
 
         # Нижняя панель действий
         buttons_layout = QHBoxLayout()
@@ -207,6 +224,7 @@ class ClientCardDialog(QDialog):
         self.email_title_label.setText(self.t("client_email"))
 
         self.projects_title.setText(self.t("client_projects"))
+        self.add_project_button.setText("+ " + self.t("project_new"))
         self.projects_table.setHorizontalHeaderLabels([
             self.t("col_project"),
             self.t("col_cost"),
@@ -221,6 +239,12 @@ class ClientCardDialog(QDialog):
             self.t("client_notes")
         ])
 
+        self.history_table.setHorizontalHeaderLabels([
+            self.t("col_date_time"), self.t("col_project"), "№",
+            "Выполненная работа" if self.language == "ru" else "Work performed"])
+        self.tabs.setTabText(0, self.t("projects"))
+        self.tabs.setTabText(1, self.t("appointments"))
+        self.tabs.setTabText(2, "История работы" if self.language == "ru" else "Work history")
         self.edit_button.setText(self.t("edit"))
         self.back_button.setText(self.t("back"))
 
@@ -297,6 +321,10 @@ class ClientCardDialog(QDialog):
                 font-weight: 500;
             }}
 
+            QTabWidget::pane {{ border: 0; }}
+            QTabBar::tab {{ background: {c['PANEL']}; color: {c['WHITE']}; padding: 10px 20px;
+                border-radius: 6px; margin-right: 6px; margin-bottom: 6px; }}
+            QTabBar::tab:selected {{ background: {c['BLUE']}; color: white; }}
             QFrame#section {{
                 background-color: {c["PANEL"]};
                 border: 1px solid {c["BORDER"]};
@@ -358,6 +386,7 @@ class ClientCardDialog(QDialog):
             }}
 
             QPushButton#minButton, QPushButton#closeButton {{
+                padding: 0;
                 background-color: transparent;
                 color: {c["MUTED"]};
                 border: none;
@@ -423,7 +452,7 @@ class ClientCardDialog(QDialog):
             for row, project in enumerate(projects):
                 project_items = [
                     QTableWidgetItem(str(project.get("name") or "—")),
-                    QTableWidgetItem(f'{project.get("price", 0):,.2f} ₽'.replace(",", " ")),
+                    QTableWidgetItem(format_money(project.get("price"), self.language)),
                 ]
                 project_status = self.translate_project_status(project.get("status"))
                 project_items.append(QTableWidgetItem(project_status))
@@ -444,9 +473,9 @@ class ClientCardDialog(QDialog):
             self.appointments_table.setRowCount(len(appointments))
             for row, appointment in enumerate(appointments):
                 values = [
-                    appointment.get("date", "—"),
+                    format_date(appointment.get("date"), self.language),
                     appointment.get("project", "—"),
-                    appointment.get("status", "—"),
+                    translate_value(appointment.get("status"), APPOINTMENT_STATUSES, self.language),
                     appointment.get("notes", "—")
                 ]
                 for column, value in enumerate(values):
@@ -454,11 +483,21 @@ class ClientCardDialog(QDialog):
                     item.setData(Qt.ItemDataRole.UserRole, appointment.get("project_id"))
                     self.appointments_table.setItem(row, column, item)
 
+        history = data.get("history", [])
+        self.history_table.setRowCount(len(history))
+        for row, (date, pid, name, number, notes) in enumerate(history):
+            for col, value in enumerate((format_date(date, self.language), name, number or "—", notes or "—")):
+                item = QTableWidgetItem(str(value))
+                item.setData(Qt.UserRole, pid)
+                item.setToolTip(str(value))
+                self.history_table.setItem(row, col, item)
+
     def open_selected_project(self):
-        row = self.projects_table.currentRow()
+        table = (self.projects_table, self.appointments_table, self.history_table)[self.tabs.currentIndex()]
+        row = table.currentRow()
         if row < 0:
             return
-        item = self.projects_table.item(row, 0)
+        item = table.item(row, 0)
         project_id = item.data(Qt.ItemDataRole.UserRole) if item else None
         if not project_id:
             return
@@ -467,9 +506,20 @@ class ClientCardDialog(QDialog):
         dialog.exec()
         self.load_data()
 
+    def add_project(self):
+        from views.project_editor import ProjectDialog
+
+        dialog = ProjectDialog(
+            self,
+            settings=self.settings,
+            client_id=self.client_id,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.saved:
+            self.load_data()
+
     def request_edit(self):
         self.edit_requested.emit()
-        self.accept()
+        self.load_data()
 
     def title_mouse_press(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

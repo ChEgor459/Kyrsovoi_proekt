@@ -1,6 +1,9 @@
-from PySide6.QtWidgets import QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QComboBox, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
+from services.ui_styles import get_dropdown_stylesheet
+from PySide6.QtWidgets import QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView
+from widgets.dropdown import DropdownComboBox
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
+from .project_helpers import format_money
 from views.project_card import ProjectCardDialog
 from services.project_service import get_projects, count_projects, delete_project
 from services.ui_service import get_theme, get_font_scale, tr
@@ -15,6 +18,7 @@ class ProjectsPage(QWidget):
         super().__init__(parent)
 
         self.setObjectName("projectsPage")
+        self.projects = []
         self.page_size = 100
         self.page = 0
         self.filter_signature = None
@@ -71,7 +75,7 @@ class ProjectsPage(QWidget):
         self.search_input = QLineEdit()
         self.search_input.textChanged.connect(self.load_projects)
 
-        self.status_filter = QComboBox()
+        self.status_filter = DropdownComboBox()
         self.status_filter.setCursor(Qt.PointingHandCursor)
         self.status_filter.currentTextChanged.connect(self.load_projects)
 
@@ -166,7 +170,7 @@ class ProjectsPage(QWidget):
         self.title_label.setText(self.t("projects_heading"))
         self.search_input.setPlaceholderText(self.t("projects_search_placeholder"))
 
-        current_filter = self.status_filter.currentText()
+        current_filter = self.status_filter.currentIndex()
         self.status_filter.blockSignals(True)
         self.status_filter.clear()
         self.status_filter.addItems([
@@ -176,9 +180,8 @@ class ProjectsPage(QWidget):
             self.t("status_completed"),
             self.t("status_cancelled")
         ])
-        index = self.status_filter.findText(current_filter)
-        if index >= 0:
-            self.status_filter.setCurrentIndex(index)
+        if current_filter >= 0:
+            self.status_filter.setCurrentIndex(current_filter)
         self.status_filter.blockSignals(False)
 
         self.add_button.setText(self.t("projects_add_button"))
@@ -318,7 +321,7 @@ class ProjectsPage(QWidget):
             QScrollBar::handle:vertical:hover {{
                 background: {c["BLUE"]};
             }}
-        """)
+        """ + get_dropdown_stylesheet(c))
 
     def load_projects(self):
         try:
@@ -343,6 +346,9 @@ class ProjectsPage(QWidget):
             pages = max(1, (total + self.page_size - 1) // self.page_size)
             self.page = min(self.page, pages - 1)
             projects = get_projects(*signature, limit=self.page_size, offset=self.page * self.page_size)
+            self.projects = projects
+            for control in (self.previous_button, self.next_button, self.page_label):
+                control.setVisible(pages > 1)
             self.previous_button.setEnabled(self.page > 0)
             self.next_button.setEnabled(self.page + 1 < pages)
             self.page_label.setText(("Страница" if self.language == "ru" else "Page") + f" {self.page + 1} / {pages}")
@@ -372,7 +378,7 @@ class ProjectsPage(QWidget):
                     project["name"],
                     project["client"],
                     project["tattoo_location"] or "—",
-                    f'{project["total_price"]:,.2f} ₽'.replace(",", " "),
+                    format_money(project["total_price"], self.language),
                     disp_status,
                     project["created_at"]
                 ]
@@ -405,7 +411,7 @@ class ProjectsPage(QWidget):
             )
 
     def get_selected_project_data(self):
-        row = self.table.currentRow()
+        row = self.table.currentRow() if self.table.selectedItems() else -1
         if row < 0:
             WarningDialog.show(
                 self.t("warning"),
@@ -439,7 +445,7 @@ class ProjectsPage(QWidget):
             return
 
         project = next(
-            (item for item in get_projects() if item["id"] == project_id),
+            (item for item in self.projects if item["id"] == project_id),
             None
         )
 

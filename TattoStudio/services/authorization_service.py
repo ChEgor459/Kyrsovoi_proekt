@@ -46,20 +46,32 @@ def require_permission(user, permission):
         raise PermissionError(f"Недостаточно прав: {permission}")
 
 
-def set_role_permissions(role_id, permissions):
+def set_role_permissions(role_id, permissions, *, name=None, description=None):
     from services.security_context import require_current_permission
     require_current_permission("roles.manage")
     unknown = set(permissions) - PERMISSIONS
     if unknown:
         raise ValueError(f"Неизвестные права: {', '.join(sorted(unknown))}")
     with Session(engine) as session:
-        role = session.get(Role, role_id)
+        role = Role() if role_id is None and name else session.get(Role, role_id)
         if not role:
             raise ValueError("Роль не найдена")
-        role.permissions.clear()
-        role.permissions.append(RolePermission(permission=_CONFIGURED))
-        role.permissions.extend(RolePermission(permission=p) for p in sorted(permissions))
+        if name is not None:
+            if role.name in DEFAULTS and name != role.name:
+                raise ValueError("Встроенную роль нельзя переименовать")
+            if session.scalar(select(Role.id).where(Role.name == name, Role.id != role_id)):
+                raise ValueError("Роль с таким названием уже есть.")
+            role.name = name
+            role.description = description
+        if role.name == "Мастер":
+            permissions = set(permissions) & DEFAULTS["Мастер"]
+        wanted = set(permissions) | {_CONFIGURED}
+        existing = {p.permission for p in role.permissions}
+        role.permissions[:] = [p for p in role.permissions if p.permission in wanted]
+        role.permissions.extend(RolePermission(permission=p) for p in sorted(wanted - existing))
+        session.add(role)
         session.commit()
+        return role.id
 
 
 def role_permissions(role_id):

@@ -1,8 +1,10 @@
+from services.ui_styles import get_dropdown_stylesheet
 
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QLabel,
-    QLineEdit, QPushButton, QCheckBox, QComboBox
+    QLineEdit, QPushButton, QCheckBox
 )
+from widgets.dropdown import DropdownComboBox
 from PySide6.QtCore import Qt, QThread
 
 from services.auth_service import authenticate
@@ -126,7 +128,7 @@ class LoginWindow(QDialog):
 
         layout.addWidget(self.title_label)
         layout.addWidget(self.subtitle_label)
-        self.language_combo = QComboBox()
+        self.language_combo = DropdownComboBox()
         self.language_combo.addItem("Русский", "ru")
         self.language_combo.addItem("English", "en")
         self.language_combo.setCurrentIndex(max(0, self.language_combo.findData(self.language)))
@@ -258,7 +260,7 @@ class LoginWindow(QDialog):
                 spacing: 8px;
                 font-size: {s['base'] - 1}px;
             }}
-        """)
+        """ + get_dropdown_stylesheet(c))
 
         self.title_label.setStyleSheet(f"""
             font-size: {s['title'] + 6}px;

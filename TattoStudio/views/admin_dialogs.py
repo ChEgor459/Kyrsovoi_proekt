@@ -1,4 +1,5 @@
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QDialog, QLineEdit, QComboBox, QCheckBox, QFormLayout
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QDialog, QLineEdit, QCheckBox, QFormLayout
+from widgets.dropdown import DropdownComboBox
 from PySide6.QtCore import Qt
 from services.ui_service import get_controls_stylesheet, get_theme, get_font_scale
 
@@ -12,10 +13,12 @@ class UserDialog(QDialog):
         colors=None,
         font_size="normal",
         user_data=None,
-        parent=None
+        parent=None,
+        on_save=None
     ):
         super().__init__(parent)
 
+        self.on_save = on_save
         self.roles = roles
         self.language = language
         self.colors = colors or get_theme("dark")
@@ -29,7 +32,7 @@ class UserDialog(QDialog):
             else self.text("Новый пользователь", "New user")
         )
 
-        self.setFixedWidth(470)
+        self.setFixedWidth(500)
         self.setWindowFlags(
             Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
         )
@@ -40,6 +43,13 @@ class UserDialog(QDialog):
 
         if self.user_data:
             self.load_user_data()
+
+    def set_error(self, message, field=None):
+        self.error_label.setText(message)
+        self.error_label.setVisible(bool(message))
+        self.adjustSize()
+        if field is not None:
+            field.setFocus()
 
     def text(self, ru, en):
         return ru if self.language == "ru" else en
@@ -63,11 +73,13 @@ class UserDialog(QDialog):
         form.setSpacing(13)
 
         self.username_input = QLineEdit()
+        self.username_input.setMaxLength(100)
         self.username_input.setPlaceholderText(
             self.text("Логин", "Username")
         )
 
         self.full_name_input = QLineEdit()
+        self.full_name_input.setMaxLength(150)
         self.full_name_input.setPlaceholderText(
             self.text("Фамилия и имя", "Full name")
         )
@@ -86,7 +98,7 @@ class UserDialog(QDialog):
                 )
             )
 
-        self.role_combo = QComboBox()
+        self.role_combo = DropdownComboBox()
 
         for role_id, role_name in self.roles:
             display_name = role_name
@@ -98,6 +110,8 @@ class UserDialog(QDialog):
                 }.get(role_name, role_name)
 
             self.role_combo.addItem(display_name, role_id)
+            if role_name == "Мастер" and not self.is_edit:
+                self.role_combo.setCurrentIndex(self.role_combo.count() - 1)
 
         self.active_checkbox = QCheckBox(
             self.text("Учётная запись активна", "Account is active")
@@ -111,6 +125,12 @@ class UserDialog(QDialog):
         form.addRow("", self.active_checkbox)
 
         layout.addLayout(form)
+        self.error_label = QLabel()
+        self.error_label.setWordWrap(True)
+        error_color = "#FF969F" if self.colors["BG"] == get_theme("dark")["BG"] else self.colors["RED"]
+        self.error_label.setStyleSheet(f"color: {error_color};")
+        self.error_label.setVisible(False)
+        layout.addWidget(self.error_label)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
@@ -120,6 +140,7 @@ class UserDialog(QDialog):
 
         save_button = QPushButton(self.text("Сохранить", "Save"))
         save_button.setObjectName("primaryButton")
+        save_button.setDefault(True)
         save_button.clicked.connect(self.accept)
 
         buttons.addWidget(cancel_button)
@@ -186,6 +207,21 @@ class UserDialog(QDialog):
             }}
         """)
         self.setStyleSheet(self.styleSheet() + get_controls_stylesheet(c, s))
+
+    def accept(self):
+        data = self.get_data()
+        if not data["username"]:
+            return self.set_error(self.text("Введите логин.", "Enter a username."), self.username_input)
+        if not data["full_name"]:
+            return self.set_error(self.text("Введите ФИО.", "Enter a full name."), self.full_name_input)
+        if not self.is_edit and not data["password"]:
+            return self.set_error(self.text("Введите пароль.", "Enter a password."), self.password_input)
+        if len(data["password"].encode("utf-8")) > 72:
+            return self.set_error(self.text("Пароль слишком длинный для bcrypt (максимум 72 байта).",
+                                            "Password is too long (72 bytes maximum)."), self.password_input)
+        if self.on_save and not self.on_save(self, data):
+            return
+        super().accept()
 
     def get_data(self):
         return {

@@ -1,3 +1,4 @@
+from services.ui_styles import get_dropdown_stylesheet
 from PySide6.QtCore import QLocale
 
 
@@ -174,7 +175,7 @@ def get_appointments_style(c, s):
         QScrollBar::handle:vertical:hover {{
             background: {c["BLUE"]};
         }}
-    """
+    """ + get_dropdown_stylesheet(c)
 
 
 def get_calendar_locale(language):

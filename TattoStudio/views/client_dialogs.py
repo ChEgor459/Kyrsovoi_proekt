@@ -1,7 +1,7 @@
 import re
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QDialog, QFormLayout, QTextEdit, QStyledItemDelegate, QStyle
 from services.ui_service import get_theme
-from widgets.dialogs import WarningDialog
+from widgets.dialogs import FormDialog, WarningDialog
 
 
 TRANSLATIONS = {
@@ -16,7 +16,7 @@ TRANSLATIONS = {
         "notes": "Заметки",
         "total": "Найдено клиентов: {count}",
         "open": "Открыть",
-        "edit": "Редактировать",
+        "edit": "Изменить",
         "delete": "Удалить",
         "save": "Сохранить",
         "cancel": "Отмена",
@@ -126,7 +126,8 @@ class NoFocusDelegate(QStyledItemDelegate):
         super().paint(painter, option, index)
 
 
-class ClientDialog(QDialog):
+
+class ClientDialog(FormDialog):
 
     def __init__(self, client=None, parent=None, settings=None):
         super().__init__(parent)

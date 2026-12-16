@@ -1,3 +1,4 @@
+from services.ui_styles import get_dropdown_stylesheet
 from services.ui_service import get_theme, get_font_scale, tr
 from .statistics_charts import ChartWidget, MonthlyChartWidget, StatisticsMessage, format_money
 
@@ -52,9 +53,6 @@ class StatisticsAppearanceMixin:
                 font-size: {s['control']}px;
             }}
 
-            QComboBox::drop-down {{
-                border: none;
-            }}
 
             QComboBox QAbstractItemView {{
                 background-color: {c['PANEL']};
@@ -107,7 +105,7 @@ class StatisticsAppearanceMixin:
                 border: none;
                 background: transparent;
             }}
-        """)
+        """ + get_dropdown_stylesheet(c))
 
         # Формат дат
         date_format = self.get_date_format()

@@ -21,6 +21,7 @@ DARK_THEME = {
     "SCROLLBAR_HANDLE": "#3b4f6b",
     "CARD_BG": "#182438",
     "BORDER_FOCUS": "#398BFF",
+    "LINK": "#80B6FF",
     "CHART_BG": "#182438",
 
     "background": "#101827",
@@ -62,6 +63,7 @@ LIGHT_THEME = {
     "SCROLLBAR_HANDLE": "#BAC7D5",
     "CARD_BG": "#FFFFFF",
     "BORDER_FOCUS": "#2563B9",
+    "LINK": "#2563B9",
     "CHART_BG": "#FFFFFF",
 
     "background": "#F4F6F9",
@@ -236,13 +238,55 @@ def get_app_stylesheet(theme="dark", font_size="normal"):
     """
 
 
+DROPDOWN_BUTTON_WIDTH = 26
+
+
+def get_dropdown_stylesheet(colors):
+    """Style only controls with a list or calendar popup."""
+    return f"""
+        QComboBox, QDateTimeEdit[calendarPopup="true"] {{
+            padding-right: {DROPDOWN_BUTTON_WIDTH + 4}px;
+        }}
+        QComboBox::drop-down, QDateTimeEdit[calendarPopup="true"]::drop-down {{
+            subcontrol-origin: border;
+            subcontrol-position: top right;
+            width: {DROPDOWN_BUTTON_WIDTH}px;
+            margin: 1px;
+            border: none;
+            border-left: 1px solid {colors["BORDER"]};
+            border-top-right-radius: 5px;
+            border-bottom-right-radius: 5px;
+            background: {colors["INPUT_BG"]};
+        }}
+        QComboBox::drop-down:hover, QDateTimeEdit[calendarPopup="true"]::drop-down:hover {{
+            background: {colors["SELECTED"]};
+        }}
+        QComboBox::down-arrow, QDateTimeEdit[calendarPopup="true"]::down-arrow {{
+            image: none;
+            width: 0px;
+            height: 0px;
+        }}
+        QDateTimeEdit[calendarPopup="false"]::up-button,
+        QDateTimeEdit[calendarPopup="false"]::down-button {{
+            border: none;
+            width: 0px;
+            height: 0px;
+        }}
+    """
+
+
 def get_controls_stylesheet(colors, scale):
     """Shared control surfaces, leaving section containers and layout intact."""
     c, s = colors, scale
-    arrow = (Path(__file__).resolve().parents[1] / "resources" / "icons" / ("chevron-light.svg" if c["BG"] == LIGHT_THEME["BG"] else "chevron-dark.svg")).as_posix()
+    check = (Path(__file__).resolve().parents[1] / "resources" / "icons" / "check.svg").as_posix()
     return f"""
         QLabel {{ background: transparent; border: none; font-size: {s["base"]}px; }}
         QCheckBox {{ color: {c['WHITE']}; background: transparent; border: none; spacing: 8px; font-size: {s["control"]}px; }}
+        QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 4px;
+            border: 1px solid {c["MUTED"]}; background: {c["INPUT_BG"]}; }}
+        QCheckBox::indicator:checked {{ background: {c["BLUE"]}; border-color: {c["BLUE"]}; image: url("{check}"); }}
+        QCheckBox:disabled {{ color: {c["MUTED"]}; }}
+        QCheckBox::indicator:disabled {{ background: {c["HEADER_BG"]}; border-color: {c["BORDER"]}; }}
         QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QAbstractSpinBox {{
             background: {c['INPUT_BG']}; color: {c['WHITE']};
             border: 1px solid {c['BORDER']}; border-radius: 6px;
@@ -250,14 +294,12 @@ def get_controls_stylesheet(colors, scale):
             selection-color: {c['WHITE']}; font-size: {s['control']}px;
         }}
         QLineEdit:focus, QTextEdit:focus, QComboBox:focus, QAbstractSpinBox:focus {{ border-color: {c['BLUE']}; }}
-        QComboBox::drop-down {{ border: none; background: transparent; width: 24px; }}
-        QComboBox::down-arrow, QDateEdit::down-arrow, QDateTimeEdit::down-arrow {{ image: url("{arrow}"); width: 12px; height: 8px; }}
         QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ border: none; background: transparent; width: 18px; }}
         QComboBox QAbstractItemView {{ background: {c['PANEL']}; color: {c['WHITE']};
             selection-background-color: {c['SELECTED']}; selection-color: {c['WHITE']}; }}
         QCalendarWidget QWidget {{ background: {c['PANEL']}; color: {c['WHITE']}; }}
         QCalendarWidget QToolButton {{ color: {c['WHITE']}; background: {c['PANEL']}; }}
-        QCalendarWidget QAbstractItemView {{ background: {c['PANEL']}; color: {c['WHITE']};
+        QCalendarWidget QAbstractItemView {{ alternate-background-color: {c['HEADER_BG']}; background: {c['PANEL']}; color: {c['WHITE']};
             selection-background-color: {c['BLUE']}; selection-color: white; }}
         QPushButton {{ background: {c['PANEL']}; color: {c['WHITE']};
             border: 1px solid {c['BORDER']}; border-radius: 6px;
@@ -275,4 +317,4 @@ def get_controls_stylesheet(colors, scale):
         QScrollBar::handle:vertical {{ background: {c['SCROLLBAR_HANDLE']}; min-height: 25px; border-radius: 4px; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
         QToolTip {{ background: {c['PANEL']}; color: {c['WHITE']}; border: 1px solid {c['BORDER']}; padding: 5px; }}
-    """
+    """ + get_dropdown_stylesheet(c)

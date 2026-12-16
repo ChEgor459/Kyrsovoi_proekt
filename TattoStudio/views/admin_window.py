@@ -215,7 +215,7 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
         self.setStyleSheet(self.styleSheet() + get_controls_stylesheet(c, s))
 
         self.logo.setStyleSheet(f"""
-            color: {c["BLUE"]};
+            color: {c["LINK"]};
             font-size: {s["title"]}px;
             font-weight: bold;
             padding: 5px;
@@ -225,7 +225,7 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
             f"font-size: {s['h2']}px; font-weight: bold;"
         )
         self.user_label.setStyleSheet(
-            f"color: {c['BLUE']}; font-size: {s['base']}px;"
+            f"color: {c['LINK']}; font-size: {s['base']}px;"
         )
         self.section_title.setStyleSheet(
             f"font-size: {s['title']}px; font-weight: bold;"
@@ -269,7 +269,8 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
                 lambda checked=False, t=title: self.navigate(t)
             )
             required = {"users": "users.manage", "roles": "roles.manage", "logs": "audit.read", "backups": "backups.manage", "statistics": "statistics.read"}.get(key)
-            if required and required not in self.user.get("permissions", []):
+            summary_denied = key == "statistics" and self.user.get("role") != "Администратор"
+            if summary_denied or (required and required not in self.user.get("permissions", [])):
                 button.setVisible(False)
 
             sidebar_layout.addWidget(button)
@@ -279,7 +280,7 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
                 page = self.create_home_page()
             elif key == "users":
                 page = self.create_users_page()
-            elif required and not has_permission(self.user, required):
+            elif summary_denied or (required and not has_permission(self.user, required)):
                 page = QWidget()
             elif key == "roles":
                 page = self.create_roles_page()
@@ -291,7 +292,7 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
                     show_upcoming_setting=False
                 )
             else:
-                page = self.create_placeholder_page(key)
+                page = self.create_admin_page(key)
 
             self.stack.addWidget(page)
             self.pages[title] = page
@@ -378,16 +379,12 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
         self.back_users_button = QPushButton(self.text("Назад", "Back")); self.back_users_button.setObjectName("secondaryButton"); self.back_users_button.clicked.connect(lambda: self.navigate("Главная"))
 
         toolbar.addWidget(self.search_input, 1)
-        toolbar.addWidget(self.add_button)
-        toolbar.addWidget(self.edit_button)
-        toolbar.addWidget(self.block_button)
         toolbar.addWidget(self.refresh_button)
-        toolbar.addWidget(self.open_user_button)
-        toolbar.addWidget(self.back_users_button)
+        toolbar.addWidget(self.add_button)
         self.delete_user_button = QPushButton(self.text("Удалить", "Delete"))
         self.delete_user_button.setObjectName("dangerButton")
         self.delete_user_button.clicked.connect(self.delete_user)
-        toolbar.addWidget(self.delete_user_button)
+
 
         layout.addLayout(toolbar)
 
@@ -417,13 +414,22 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
             QAbstractItemView.SelectionMode.SingleSelection
         )
         self.users_table.setAlternatingRowColors(True)
-        self.users_table.setShowGrid(True)
+        self.users_table.setShowGrid(False)
+        self.users_table.verticalHeader().setDefaultSectionSize(42)
 
         card_layout.addWidget(self.users_table)
         layout.addWidget(card, 1)
 
         self.users_count_label = QLabel()
-        layout.addWidget(self.users_count_label)
+        actions = QHBoxLayout()
+        actions.addWidget(self.users_count_label, 1)
+        for button in (self.open_user_button, self.edit_button, self.block_button,
+                       self.delete_user_button, self.back_users_button):
+            actions.addWidget(button)
+        layout.addLayout(actions)
+        self.users_table.itemSelectionChanged.connect(self.update_user_actions)
+        self.users_table.cellDoubleClicked.connect(lambda *_: self.open_selected_user())
+        page.refresh_data = self.load_users
 
         self.load_users()
         return page
@@ -467,10 +473,38 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
     def open_selected_user(self):
         user = self.get_selected_user()
         if not user: return
-        dialog = QDialog(self); dialog.setWindowTitle(self.text("Карточка пользователя", "User card")); layout = QVBoxLayout(dialog)
-        layout.addWidget(QLabel(f"{user['full_name']}\n{user['username']}\n{user['role']}\n{self.text('Активен' if user['is_active'] else 'Заблокирован', 'Active' if user['is_active'] else 'Blocked')}"))
-        back = QPushButton(self.text("Назад", "Back")); back.clicked.connect(dialog.accept); layout.addWidget(back); dialog.exec()
+        dialog = QDialog(self)
+        dialog.setWindowTitle(self.text("Карточка пользователя", "User card"))
+        dialog.setMinimumWidth(390)
+        dialog.setStyleSheet(f"QDialog {{background: {self.colors['BG']};}}")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(12)
+        row = self.users_table.selectionModel().selectedRows()[0].row()
+        for column in (1, 0, 2, 3):
+            title = self.users_table.horizontalHeaderItem(column).text()
+            value = self.users_table.item(row, column).text()
+            label = QLabel(f"{title}   {value}")
+            label.setTextFormat(Qt.PlainText)
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        back = QPushButton(self.text("Закрыть", "Close"))
+        back.clicked.connect(dialog.accept)
+        layout.addWidget(back)
+        dialog.exec()
+        dialog.deleteLater()
 
+    def update_user_actions(self):
+        selected = self.get_selected_user()
+        self.open_user_button.setEnabled(bool(selected))
+        self.edit_button.setEnabled(bool(selected))
+        other = bool(selected and selected["id"] != self.user["id"])
+        self.delete_user_button.setEnabled(other)
+        self.block_button.setEnabled(other)
+        blocked = selected and not selected["is_active"]
+        self.block_button.setText(self.text("Разблокировать", "Unblock") if blocked
+                                  else self.text("Заблокировать", "Block"))
 
     def filter_users(self):
         if not hasattr(self, "users_data"):
@@ -484,6 +518,7 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
             or query in user["full_name"].lower()
         ]
 
+        self.users_table.clearSelection()
         self.users_table.setRowCount(len(filtered))
 
         for row, user in enumerate(filtered):
@@ -511,8 +546,12 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value))
                 item.setData(Qt.ItemDataRole.UserRole, user["id"])
+                item.setToolTip(str(value))
                 self.users_table.setItem(row, column, item)
 
+        for button in (self.edit_button, self.open_user_button, self.block_button, self.delete_user_button):
+            button.setStyleSheet(f"QPushButton:disabled {{background: {self.colors['PANEL']}; color: {self.colors['MUTED']};}}")
+        self.update_user_actions()
         self.users_count_label.setText(
             self.text(
                 f"Всего пользователей: {len(self.users_data)}",
@@ -566,7 +605,7 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
         if required and not has_permission(self.user, required):
             return
         self.stack.setCurrentWidget(self.pages[title])
-        if title == "Главная" and hasattr(self.pages[title], "refresh_data"):
+        if hasattr(self.pages[title], "refresh_data"):
             self.pages[title].refresh_data()
         self.page_label.setText(self.get_page_title(title))
         self.update_navigation_selection(title)
@@ -624,7 +663,7 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
 
         self.admin_label.setText(self.text("ПАНЕЛЬ АДМИНИСТРАТОРА", "ADMIN PANEL"))
         self.admin_label.setStyleSheet(f"font-size: 10px; color: {self.colors['MUTED']}; padding: 5px;")
-        self.exit_button.setText(self.text("Выйти", "Exit"))
+        self.exit_button.setText(self.text("Выход", "Exit"))
 
         role = (
             "Администратор" if self.language == "ru" else "Administrator"
@@ -638,9 +677,6 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
         )
         self.add_button.setText(self.text("Добавить", "Add"))
         self.edit_button.setText(self.text("Изменить", "Edit"))
-        self.block_button.setText(
-            self.text("Блокировать / разблокировать", "Block / unblock")
-        )
         self.refresh_button.setText(self.text("Обновить", "Refresh"))
         self.open_user_button.setText(self.text("Открыть", "Open"))
         self.back_users_button.setText(self.text("Назад", "Back"))
@@ -677,9 +713,11 @@ class AdminWindow(AdminPagesMixin, AdminUsersMixin, QMainWindow):
                 if key in {"users", "settings"} or title not in self.pages: continue
                 old_page = self.pages[title]
                 required = {"roles": "roles.manage", "logs": "audit.read", "backups": "backups.manage", "statistics": "statistics.read"}.get(key)
+                if key == "statistics" and self.user.get("role") != "Администратор":
+                    continue
                 if required and not has_permission(self.user, required):
                     continue
-                new_page = self.create_home_page() if key == "home" else (self.create_roles_page() if key == "roles" else self.create_placeholder_page(key))
+                new_page = self.create_home_page() if key == "home" else (self.create_roles_page() if key == "roles" else self.create_admin_page(key))
                 self.stack.removeWidget(old_page); old_page.deleteLater()
                 self.stack.addWidget(new_page); self.pages[title] = new_page
             self.navigate(current_page)

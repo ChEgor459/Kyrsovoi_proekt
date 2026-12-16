@@ -1,4 +1,7 @@
-from PySide6.QtCore import Qt
+import math
+from PySide6.QtCore import Qt, QPointF, QRectF
+from PySide6.QtGui import QPainter, QPainterPath, QColor, QPen, QLinearGradient
+from PySide6.QtWidgets import QWidget, QToolTip
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QLabel, QFrame, QProgressBar
 from services.ui_service import get_theme, get_font_scale, tr
 from widgets.dialogs import WarningDialog
@@ -392,3 +395,96 @@ class MonthlyChartWidget(QFrame):
             row.addWidget(value_label)
 
             self.rows_layout.addLayout(row)
+
+
+class TrendPlot(QWidget):
+    """Time-series plot shared by the administrator's activity and work charts."""
+
+    def __init__(self, colors, scale, language):
+        super().__init__()
+        self.colors, self.language = colors, language
+        font = self.font()
+        font.setPixelSize(scale["status"])
+        self.setFont(font)
+        self.setMinimumHeight(145)
+        self.setMouseTracking(True)
+        self.values = []
+        self.hover = None
+
+    def set_series(self, labels, values, color, money=False):
+        self.labels, self.values, self.color = labels, values, QColor(color)
+        self.money = money
+        self.points = []
+        self.hover = None
+        self.update()
+
+    def display_value(self, value):
+        return format_money(value, self.language) if self.money else str(value)
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QColor(self.colors["MUTED"]))
+            if not any(self.values):
+                painter.drawText(self.rect(), Qt.AlignCenter, tr(self.language, "stat_no_12m_data"))
+                return
+            fm = painter.fontMetrics()
+            peak = max(self.values)
+            top = max(1, math.ceil(float(peak)))
+            if top > 4:
+                step = 10 ** max(0, len(str(top)) - 2)
+                top = math.ceil(top / (4 * step)) * 4 * step
+            steps = min(top, 4)
+            axis = [f"{i * top // steps:,}".replace(",", " ") for i in range(steps + 1)]
+            left = max(fm.horizontalAdvance(label) for label in axis) + 12
+            right = self.width() - 9
+            base = self.height() - fm.height() - 12
+            height = base - fm.height() / 2 - 3
+            for i, label in enumerate(axis):
+                y = base - i * height / steps
+                painter.setPen(QColor(self.colors["BORDER"]))
+                painter.drawLine(QPointF(left, y), QPointF(right, y))
+                painter.setPen(QColor(self.colors["MUTED"]))
+                painter.drawText(QRectF(0, y - 11, left - 10, 22), Qt.AlignRight | Qt.AlignVCenter, label)
+            n = len(self.values)
+            self.points = [QPointF(left + (right-left) * (i/(n-1) if n > 1 else .5),
+                                   base - float(value) * height / top) for i, value in enumerate(self.values)]
+            count = min(n, max(2, (right-left) // (max(map(fm.horizontalAdvance, self.labels)) + 18)))
+            for j in range(count):
+                i = round(j * (n-1) / max(1, count-1))
+                width = fm.horizontalAdvance(self.labels[i]) + 4
+                x = min(max(self.points[i].x() - width/2, left-6), self.width() - width)
+                painter.drawText(QRectF(x, base + 7, width, fm.height()+2), Qt.AlignCenter, self.labels[i])
+            line = QPainterPath(self.points[0])
+            for point in self.points[1:]:
+                line.lineTo(point)
+            fill = QPainterPath(line)
+            fill.lineTo(right, base)
+            fill.lineTo(left, base)
+            gradient = QLinearGradient(0, 0, 0, base)
+            tint = QColor(self.color)
+            tint.setAlpha(55)
+            gradient.setColorAt(0, tint)
+            tint.setAlpha(3)
+            gradient.setColorAt(1, tint)
+            painter.fillPath(fill, gradient)
+            painter.setPen(QPen(self.color, 2.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(line)
+            painter.setBrush(QColor(self.colors["PANEL"]))
+            for i, point in enumerate(self.points):
+                if n <= 14 or i == self.hover or i == n - 1:
+                    radius = 4 if i == self.hover else 3
+                    painter.drawEllipse(point, radius, radius)
+
+    def mouseMoveEvent(self, event):
+        if not any(self.values) or not self.points:
+            return
+        i = min(range(len(self.points)), key=lambda j: abs(self.points[j].x() - event.position().x()))
+        self.hover = i
+        self.update()
+        QToolTip.showText(event.globalPosition().toPoint(), f"{self.labels[i]}  ·  {self.display_value(self.values[i])}", self)
+
+    def leaveEvent(self, event):
+        self.hover = None
+        self.update()
+        QToolTip.hideText()
