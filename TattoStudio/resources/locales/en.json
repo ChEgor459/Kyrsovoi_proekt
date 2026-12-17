@@ -223,7 +223,7 @@
   "file_name_label": "File name:",
   "file_type_label": "Files of type:",
   "file_all_filter": "All files (*)",
-  "file_images_filter": "Images (*.png *.jpg *.jpeg *.webp *.bmp)",
+  "file_images_filter": "Images (*.png *.jpg *.jpeg *.webp *.bmp *.svg)",
   "file_up_tooltip": "Up one level",
   "file_home_tooltip": "Home directory",
   "file_desktop_tooltip": "Desktop",

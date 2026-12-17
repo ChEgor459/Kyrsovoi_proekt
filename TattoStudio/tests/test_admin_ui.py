@@ -70,3 +70,42 @@ class AdminUiTests(unittest.TestCase):
             window.apply_settings(dict(window.settings, theme="dark"))
             self.assertFalse(self.errors)
         finally: window.hide(); window.deleteLater()
+
+    def test_short_password_and_retry_without_losing_fields(self):
+        from services.auth_service import verify_password
+        from services.security_context import current_user
+        from views.admin_dialogs import UserDialog
+        with Session(self.engine) as session:
+            session.add(Role(name="Мастер"))
+            session.commit()
+        token = current_user.set(self.user)
+        self.addCleanup(current_user.reset, token)
+        window = admin_window.AdminWindow(self.user, settings={"theme": "light", "language": "ru"})
+        self.addCleanup(window.deleteLater)
+        self.addCleanup(window.hide)
+        dialog = UserDialog(window.roles, parent=window, on_save=window._save_user)
+        dialog.show()
+        dialog.username_input.setText("admin")
+        dialog.full_name_input.setText("Test artist")
+        dialog.accept()
+        self.assertIn("пароль", dialog.error_label.text())
+        dialog.password_input.setText("1")
+        dialog.accept()
+        self.assertTrue(dialog.isVisible())
+        self.assertIn("занят", dialog.error_label.text())
+        self.assertEqual(dialog.full_name_input.text(), "Test artist")
+        self.assertEqual(dialog.password_input.text(), "1")
+        dialog.username_input.setText("artist")
+        dialog.accept()
+        self.assertTrue(dialog.result())
+        window.load_users()
+        data = next(u for u in window.users_data if u["username"] == "artist")
+        self.assertEqual(data["role"], "Мастер")
+        dialog = UserDialog(window.roles, user_data=data, parent=window, on_save=window._save_user)
+        dialog.full_name_input.setText("Artist")
+        dialog.accept()
+        self.assertTrue(dialog.result())
+        with Session(self.engine) as session:
+            artist = session.get(User, data["id"])
+            self.assertTrue(verify_password("1", artist.password_hash))
+            self.assertEqual(artist.full_name, "Artist")
